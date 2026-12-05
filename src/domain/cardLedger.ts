@@ -34,7 +34,10 @@ export const cardMovements = (card: PaymentCard, transactions: Transaction[]): T
       if (transaction.type === 'expense' && !transaction.cardId && transaction.accountId === debtAccountId) {
         return true;
       }
-      return transaction.type === 'transfer' && transaction.destinationAccountId === debtAccountId;
+      return (
+        (transaction.type === 'transfer' || transaction.type === 'card_payment') &&
+        transaction.destinationAccountId === debtAccountId
+      );
     })
     .slice()
     .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());

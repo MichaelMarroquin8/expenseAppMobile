@@ -1,4 +1,4 @@
-export type EntryType = 'income' | 'expense' | 'transfer';
+export type EntryType = 'income' | 'expense' | 'transfer' | 'card_payment';
 
 export type CardType = 'credit' | 'debit';
 
@@ -63,6 +63,26 @@ export interface Transaction {
   generatedPeriods?: string[];
   source: 'manual' | 'sms' | 'notification';
   detectionId?: string;
+  /** Última edición. Si falta, el movimiento es anterior a la fusión entre dispositivos. */
+  updatedAt?: string;
+}
+
+/** Borrado que debe propagarse: el otro teléfono no vuelve a subir el movimiento. */
+export interface TransactionTombstone {
+  id: string;
+  deletedAt: string;
+}
+
+/** El comercio se repite y la categoría queda propuesta. */
+export interface MerchantRule {
+  id: string;
+  merchantKey: string;
+  merchant: string;
+  category: string;
+  kind: 'expense' | 'income';
+  updatedAt: string;
+  /** La regla se ocultó. Se conserva para que el otro teléfono no la vuelva a crear. */
+  removed?: boolean;
 }
 
 export interface FinanceAccount {
@@ -86,6 +106,8 @@ export interface FinanceAccount {
   lastPrice?: number;
   priceCurrency?: string;
   priceUpdatedAt?: string;
+  /** Última edición de la ficha. Sirve para mezclar dos teléfonos. */
+  updatedAt?: string;
 }
 
 /** Una acción o fracción comprada dentro de una cuenta de inversión (Hapi, XTB, Trii). */
@@ -187,4 +209,8 @@ export interface AppSettings {
   bridgeDebugEnabled: boolean;
   /** Poll SMS en background vía WorkManager (~15 min). */
   backgroundSyncEnabled: boolean;
+  /** Pide PIN o biometría al abrir y al volver del fondo. El PIN no sale del teléfono. */
+  appLockEnabled: boolean;
+  /** Si el teléfono tiene biometría, la ofrece antes del PIN. */
+  appLockBiometric: boolean;
 }

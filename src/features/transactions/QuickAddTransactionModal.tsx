@@ -43,6 +43,7 @@ import {
 import { summarizePositions } from '../../domain/investments';
 import { budgetCrossingMessage } from '../../domain/budgets';
 import { FinanceAccount, Transaction } from '../../domain/models';
+import { matchMerchantRule } from '../../domain/merchantRules';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { TransactionCurrencyPicker } from './TransactionCurrencyPicker';
 
@@ -58,13 +59,19 @@ const accountMoneyLabel = (account: FinanceAccount, holdings: Parameters<typeof 
   return formatMoney(summary.amount, summary.currency);
 };
 
+type MovementType = 'income' | 'expense' | 'transfer' | 'card_payment';
+
+const isPairedMovement = (movement: MovementType) => movement === 'transfer' || movement === 'card_payment';
+
 interface QuickAddTransactionModalProps {
   open: boolean;
   onClose: () => void;
-  initialType?: 'income' | 'expense' | 'transfer';
+  initialType?: MovementType;
   editingTransaction?: Transaction | null;
   presetAccountId?: string;
   presetDestinationAccountId?: string;
+  /** Deuda a prellenar cuando el movimiento es un pago de tarjeta. */
+  presetAmount?: number;
 }
 
 const formatDateLabel = (date: Date) =>
@@ -111,8 +118,15 @@ const buildCalendarDays = (baseMonth: Date): Date[] => {
 
 const PROTECTED_CATEGORIES = ['Otros', 'Salario', 'Otros ingresos'];
 
-const sourceRoleFor = (movement: 'income' | 'expense' | 'transfer'): AccountMovementRole =>
-  movement === 'income' ? 'income_destination' : movement === 'transfer' ? 'transfer_source' : 'expense_source';
+const sourceRoleFor = (movement: MovementType): AccountMovementRole => {
+  if (movement === 'income') return 'income_destination';
+  if (movement === 'transfer') return 'transfer_source';
+  if (movement === 'card_payment') return 'card_payment_source';
+  return 'expense_source';
+};
+
+const destinationRoleFor = (movement: MovementType): AccountMovementRole =>
+  movement === 'card_payment' ? 'card_payment_destination' : 'transfer_destination';
 
 const CATEGORY_ICON_MAP: Record<string, keyof typeof Ionicons.glyphMap> = {
   Comida: 'fast-food-outline',
@@ -136,6 +150,7 @@ export function QuickAddTransactionModal({
   editingTransaction = null,
   presetAccountId,
   presetDestinationAccountId,
+  presetAmount,
 }: QuickAddTransactionModalProps) {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -146,16 +161,18 @@ export function QuickAddTransactionModal({
   const accounts = useFinanceStore((state) => state.accounts);
   const holdings = useFinanceStore((state) => state.holdings);
   const cards = useFinanceStore((state) => state.cards);
+  const merchantRules = useFinanceStore((state) => state.merchantRules);
   const addTransactionCategory = useFinanceStore((state) => state.addTransactionCategory);
   const removeTransactionCategory = useFinanceStore((state) => state.removeTransactionCategory);
   const addTransaction = useFinanceStore((state) => state.addTransaction);
   const updateTransaction = useFinanceStore((state) => state.updateTransaction);
   const ignoreNextCategoryPress = useRef(false);
+  const lastSuggestedKey = useRef('');
 
   const [step, setStep] = useState<'category' | 'amount'>('category');
   const [categoryPicked, setCategoryPicked] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
-  const [type, setType] = useState<'income' | 'expense' | 'transfer'>(initialType);
+  const [type, setType] = useState<MovementType>(initialType);
   const [amountRaw, setAmountRaw] = useState('');
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState('Comida');
@@ -179,6 +196,7 @@ export function QuickAddTransactionModal({
   useEffect(() => {
     if (!open) {
       setAccountSheetOpen(false);
+      lastSuggestedKey.current = '';
       return;
     }
     if (editingTransaction) {
@@ -202,7 +220,7 @@ export function QuickAddTransactionModal({
           accounts.find(
             (account) =>
               account.id !== editingTransaction.accountId &&
-              accountSupportsMovement(account.kind, 'transfer_destination'),
+              accountSupportsMovement(account.kind, destinationRoleFor(editingTransaction.type)),
           )?.id,
       );
       setCardId(editingTransaction.cardId);
@@ -231,18 +249,24 @@ export function QuickAddTransactionModal({
       presetDestinationAccountId !== initialSourceId &&
       accounts.some(
         (account) =>
-          account.id === presetDestinationAccountId && accountSupportsMovement(account.kind, 'transfer_destination'),
+          account.id === presetDestinationAccountId &&
+          accountSupportsMovement(account.kind, destinationRoleFor(startType)),
       )
         ? presetDestinationAccountId
         : undefined;
+    const paired = isPairedMovement(startType);
     setType(startType);
-    setAmountRaw('');
+    setAmountRaw(
+      typeof presetAmount === 'number' && presetAmount > 0
+        ? parseAmountInput(String(presetAmount), defaultCurrency)
+        : '',
+    );
     setMerchant('');
     setNewCategory('');
-    setCategory(startType === 'income' ? 'Salario' : 'Comida');
-    setAccountId(startType === 'transfer' ? presetSource : initialSourceId);
+    setCategory(startType === 'income' ? 'Salario' : startType === 'card_payment' ? 'Pago de tarjeta' : 'Comida');
+    setAccountId(paired ? presetSource : initialSourceId);
     setCardId(undefined);
-    setDestinationAccountId(startType === 'transfer' ? presetDestination : undefined);
+    setDestinationAccountId(paired ? presetDestination : undefined);
     setTransferSlot(null);
     setOccurredAtInput(toLocalDateInput(new Date()));
     setRecurringRule(undefined);
@@ -250,10 +274,10 @@ export function QuickAddTransactionModal({
     setShowCalendar(false);
     setEntryCurrency(defaultCurrency);
     setCurrencyPickerOpen(false);
-    setStep(startType === 'transfer' ? 'amount' : 'category');
-    setCategoryPicked(startType === 'transfer');
+    setStep(paired ? 'amount' : 'category');
+    setCategoryPicked(paired);
     setDeleteArmed(false);
-  }, [open, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId]);
+  }, [open, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId, presetAmount]);
 
   useEffect(() => {
     if (!open || entryCurrency === defaultCurrency) {
@@ -274,10 +298,21 @@ export function QuickAddTransactionModal({
   }, [open, entryCurrency, defaultCurrency]);
 
   useEffect(() => {
+    if (!open || editingTransaction || (type !== 'expense' && type !== 'income')) return;
+    const rule = matchMerchantRule(merchantRules, merchant, type);
+    const key = rule?.merchantKey ?? '';
+    if (key === lastSuggestedKey.current) return;
+    lastSuggestedKey.current = key;
+    if (!rule) return;
+    setCategory(rule.category);
+    setCategoryPicked(true);
+  }, [editingTransaction, merchant, merchantRules, open, type]);
+
+  useEffect(() => {
     if (!accountSheetOpen) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       setAccountSheetOpen(false);
-      if (type === 'transfer') setTransferSlot(null);
+      if (isPairedMovement(type)) setTransferSlot(null);
       return true;
     });
     return () => sub.remove();
@@ -311,21 +346,25 @@ export function QuickAddTransactionModal({
   }, [accounts, editingTransaction, sourceRole, type]);
   const destinationAccounts = useMemo(() => {
     const eligible = accounts.filter(
-      (account) => account.id !== accountId && accountSupportsMovement(account.kind, 'transfer_destination'),
+      (account) => account.id !== accountId && accountSupportsMovement(account.kind, destinationRoleFor(type)),
     );
-    const savedId = editingTransaction?.type === 'transfer' ? editingTransaction.destinationAccountId : undefined;
+    const savedId =
+      editingTransaction && isPairedMovement(editingTransaction.type)
+        ? editingTransaction.destinationAccountId
+        : undefined;
     if (!savedId || savedId === accountId || eligible.some((account) => account.id === savedId)) return eligible;
     const saved = accounts.find((account) => account.id === savedId);
     return saved ? [saved, ...eligible] : eligible;
-  }, [accountId, accounts, editingTransaction]);
+  }, [accountId, accounts, editingTransaction, type]);
 
   useEffect(() => {
     if (!open) return;
     const savedId = editingTransaction?.type === type ? editingTransaction.accountId : undefined;
     if (accountId && (accountId === savedId || sourceAccounts.some((account) => account.id === accountId))) return;
-    if (type === 'transfer' && !editingTransaction) {
+    if (isPairedMovement(type) && !editingTransaction) {
       const presetOk = !!presetAccountId && sourceAccounts.some((account) => account.id === presetAccountId);
       if (!accountId && presetOk) setAccountId(presetAccountId);
+      else if (!accountId && type === 'card_payment' && sourceAccounts.length === 1) setAccountId(sourceAccounts[0].id);
       else if (accountId) setAccountId(presetOk ? presetAccountId : undefined);
       return;
     }
@@ -334,7 +373,7 @@ export function QuickAddTransactionModal({
   }, [accountId, editingTransaction, open, presetAccountId, sourceAccounts, type]);
 
   useEffect(() => {
-    if (!open || type !== 'transfer') return;
+    if (!open || !isPairedMovement(type)) return;
     const presetDestinationOk =
       !!presetDestinationAccountId &&
       presetDestinationAccountId !== accountId &&
@@ -343,7 +382,10 @@ export function QuickAddTransactionModal({
       if (destinationAccountId !== presetDestinationAccountId) setDestinationAccountId(presetDestinationAccountId);
       return;
     }
-    const savedId = editingTransaction?.type === 'transfer' ? editingTransaction.destinationAccountId : undefined;
+    const savedId =
+      editingTransaction && isPairedMovement(editingTransaction.type)
+        ? editingTransaction.destinationAccountId
+        : undefined;
     if (
       destinationAccountId &&
       destinationAccountId !== accountId &&
@@ -351,8 +393,12 @@ export function QuickAddTransactionModal({
     ) {
       return;
     }
-    if (editingTransaction?.type === 'transfer' && savedId && savedId !== accountId) {
+    if (editingTransaction && isPairedMovement(editingTransaction.type) && savedId && savedId !== accountId) {
       setDestinationAccountId(savedId);
+      return;
+    }
+    if (type === 'card_payment' && !editingTransaction && destinationAccounts.length === 1) {
+      setDestinationAccountId(destinationAccounts[0].id);
       return;
     }
     if (destinationAccountId) setDestinationAccountId(undefined);
@@ -421,13 +467,25 @@ export function QuickAddTransactionModal({
 
   const submit = () => {
     const entryAmount = Number(amountRaw);
-    const normalizedMerchant =
-      merchant.trim() || (type === 'transfer' ? 'Transferencia' : type === 'income' ? 'Ingreso' : category);
+    const paymentCardId =
+    type === 'card_payment'
+      ? cards.find((card) => card.accountId === destinationAccountId && card.cardType === 'credit')?.id
+      : undefined;
+  const pairedCategory = type === 'card_payment' ? 'Pago de tarjeta' : 'Transferencia';
+  const normalizedMerchant =
+    merchant.trim() ||
+    (type === 'card_payment'
+      ? `Pago de ${accounts.find((account) => account.id === destinationAccountId)?.name ?? 'tarjeta'}`
+      : type === 'transfer'
+        ? 'Transferencia'
+        : type === 'income'
+          ? 'Ingreso'
+          : category);
     if (Number.isNaN(entryAmount) || entryAmount <= 0) return;
-    if (type === 'transfer' && (!accountId || !destinationAccountId || accountId === destinationAccountId)) return;
-    if (type === 'transfer' && !sourceAccounts.some((account) => account.id === accountId)) return;
-    if (type === 'transfer' && !destinationAccounts.some((account) => account.id === destinationAccountId)) return;
-    if (type !== 'transfer' && sourceAccounts.length > 0 && !sourceAccounts.some((account) => account.id === accountId)) {
+    if (isPairedMovement(type) && (!accountId || !destinationAccountId || accountId === destinationAccountId)) return;
+    if (isPairedMovement(type) && !sourceAccounts.some((account) => account.id === accountId)) return;
+    if (isPairedMovement(type) && !destinationAccounts.some((account) => account.id === destinationAccountId)) return;
+    if (!isPairedMovement(type) && sourceAccounts.length > 0 && !sourceAccounts.some((account) => account.id === accountId)) {
       return;
     }
     const persisted = resolvePersistedAmount(entryAmount);
@@ -474,11 +532,11 @@ export function QuickAddTransactionModal({
         originalAmount: persisted.originalAmount,
         originalCurrency: persisted.originalCurrency,
         exchangeRate: persisted.exchangeRate,
-        category: type === 'transfer' ? 'Transferencia' : category,
+        category: isPairedMovement(type) ? pairedCategory : category,
         merchant: normalizedMerchant,
         accountId,
-        destinationAccountId: type === 'transfer' ? destinationAccountId : undefined,
-        cardId: type === 'expense' ? cardId : undefined,
+        destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
+        cardId: type === 'expense' ? cardId : paymentCardId,
         paymentMethod: type === 'expense' && cardId ? 'card' : 'transfer',
         occurredAt,
         ...repetition,
@@ -495,13 +553,13 @@ export function QuickAddTransactionModal({
       originalAmount: persisted.originalAmount,
       originalCurrency: persisted.originalCurrency,
       exchangeRate: persisted.exchangeRate,
-      category: type === 'transfer' ? 'Transferencia' : category,
+      category: isPairedMovement(type) ? pairedCategory : category,
       tags: [],
       paymentMethod: type === 'expense' && cardId ? 'card' : 'transfer',
       merchant: normalizedMerchant,
       accountId,
-      cardId: type === 'expense' ? cardId : undefined,
-      destinationAccountId: type === 'transfer' ? destinationAccountId : undefined,
+      cardId: type === 'expense' ? cardId : paymentCardId,
+      destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
       occurredAt,
       source: 'manual',
       ...repetition,
@@ -522,14 +580,16 @@ export function QuickAddTransactionModal({
     setStep('amount');
   };
 
-  const selectType = (option: 'income' | 'expense' | 'transfer') => {
+  const selectType = (option: MovementType) => {
     if (option === type) return;
     setType(option);
     setDeleteArmed(false);
     setAccountSheetOpen(false);
-    if (option === 'transfer') {
+    if (isPairedMovement(option)) {
       setStep('amount');
       setTransferSlot(null);
+      setCategory(option === 'card_payment' ? 'Pago de tarjeta' : 'Transferencia');
+      setCategoryPicked(true);
       if (!editingTransaction) {
         setAccountId(undefined);
         setDestinationAccountId(undefined);
@@ -568,7 +628,7 @@ export function QuickAddTransactionModal({
   const canDeleteSelected =
     deleteArmed &&
     categoryPicked &&
-    type !== 'transfer' &&
+    !isPairedMovement(type) &&
     activeCategories.includes(category) &&
     !PROTECTED_CATEGORIES.includes(category);
 
@@ -597,10 +657,10 @@ export function QuickAddTransactionModal({
   const onHeaderLeft = () => {
     if (accountSheetOpen) {
       setAccountSheetOpen(false);
-      if (type === 'transfer') setTransferSlot(null);
+      if (isPairedMovement(type)) setTransferSlot(null);
       return;
     }
-    if (step === 'amount' && type !== 'transfer' && !editingTransaction) {
+    if (step === 'amount' && !isPairedMovement(type) && !editingTransaction) {
       Keyboard.dismiss();
       setDeleteArmed(false);
       setAccountSheetOpen(false);
@@ -651,19 +711,28 @@ export function QuickAddTransactionModal({
   }, [calendarDays]);
 
   const categoryPrompt = type === 'income' ? '¿Qué tipo de ingreso es?' : '¿En qué lo gastaste?';
-  const transferReady = type === 'transfer' && !!accountId && !!destinationAccountId && !transferSlot;
-  const showAmountEntry = type !== 'transfer' || transferReady;
+  const transferReady = isPairedMovement(type) && !!accountId && !!destinationAccountId && !transferSlot;
+  const showAmountEntry = !isPairedMovement(type) || transferReady;
   const transferPickerAccounts = (transferSlot === 'source' ? sourceAccounts : destinationAccounts).filter(
     (account) => account.id !== (transferSlot === 'source' ? destinationAccountId : accountId),
   );
   const selectedSource = sourceAccounts.find((account) => account.id === accountId);
-  const sheetAccounts = type === 'transfer' ? transferPickerAccounts : sourceAccounts;
+  const sheetAccounts = isPairedMovement(type) ? transferPickerAccounts : sourceAccounts;
   const sheetSelectedId =
-    type === 'transfer' ? (transferSlot === 'destination' ? destinationAccountId : accountId) : accountId;
-  const sheetTitle =
-    type === 'transfer' ? (transferSlot === 'destination' ? '¿A dónde va?' : '¿De dónde sale?') : 'Cuentas';
+    isPairedMovement(type) ? (transferSlot === 'destination' ? destinationAccountId : accountId) : accountId;
+  const sheetTitle = !isPairedMovement(type)
+    ? 'Cuentas'
+    : transferSlot === 'destination'
+      ? type === 'card_payment'
+        ? '¿Qué tarjeta pagas?'
+        : '¿A dónde va?'
+      : type === 'card_payment'
+        ? '¿Desde qué cuenta?'
+        : '¿De dónde sale?';
   const sheetEmpty =
-    type === 'transfer'
+    type === 'card_payment' && transferSlot === 'destination' && destinationAccounts.length === 0
+      ? 'Crea una cuenta de tarjeta de crédito en Más > Cuentas.'
+      : isPairedMovement(type)
       ? accounts.length < 2
         ? 'Crea al menos 2 cuentas en Más > Cuentas para registrar transferencias.'
         : transferSlot === 'source'
@@ -702,11 +771,11 @@ export function QuickAddTransactionModal({
 
   const dismissAccountSheet = () => {
     setAccountSheetOpen(false);
-    if (type === 'transfer') setTransferSlot(null);
+    if (isPairedMovement(type)) setTransferSlot(null);
   };
 
   const selectAccountFromSheet = (id: string) => {
-    if (type === 'transfer') {
+    if (isPairedMovement(type)) {
       chooseTransferAccount(id);
       return;
     }
@@ -765,7 +834,7 @@ export function QuickAddTransactionModal({
               <Ionicons name="add" size={28} color={theme.textMuted} />
             </View>
             <Text style={[styles.transferName, { color: theme.textMuted }]}>
-              {slot === 'source' ? 'Desde' : 'Hacia'}
+              {slot === 'source' ? 'Desde' : type === 'card_payment' ? 'Tarjeta' : 'Hacia'}
             </Text>
           </>
         )}
@@ -774,7 +843,7 @@ export function QuickAddTransactionModal({
   };
   const typeSegment = (
     <View style={styles.segmentRow}>
-      {(['expense', 'income', 'transfer'] as const).map((option) => (
+      {(['expense', 'income', 'transfer', 'card_payment'] as const).map((option) => (
         <Pressable
           key={option}
           onPress={() => selectType(option)}
@@ -785,7 +854,13 @@ export function QuickAddTransactionModal({
           ]}
         >
           <Text style={[styles.segmentLabel, { color: type === option ? '#fff' : theme.text }]}>
-            {option === 'expense' ? 'Gasto' : option === 'income' ? 'Ingreso' : 'Transferencia'}
+            {option === 'expense'
+              ? 'Gasto'
+              : option === 'income'
+                ? 'Ingreso'
+                : option === 'transfer'
+                  ? 'Mover'
+                  : 'Pago'}
           </Text>
         </Pressable>
       ))}
@@ -820,7 +895,7 @@ export function QuickAddTransactionModal({
           <View style={styles.header}>
             <Pressable android_ripple={null} onPress={onHeaderLeft} style={styles.headerSide}>
               <Text style={[styles.headerAction, { color: theme.textMuted }]}>
-                {step === 'amount' && type !== 'transfer' && !editingTransaction ? 'Atrás' : 'Cancelar'}
+                {step === 'amount' && !isPairedMovement(type) && !editingTransaction ? 'Atrás' : 'Cancelar'}
               </Text>
             </Pressable>
             <Text style={[styles.modalTitle, { color: theme.text }]}>
@@ -943,22 +1018,24 @@ export function QuickAddTransactionModal({
               contentContainerStyle={styles.scrollContent}
             >
               {typeSegment}
-              {type === 'transfer' ? (
+              {isPairedMovement(type) ? (
                 <View style={styles.transferPair}>
                   {renderTransferSlot('source')}
                   <Ionicons name="arrow-forward" size={18} color={theme.textMuted} />
                   {renderTransferSlot('destination')}
                 </View>
               ) : null}
-              {type === 'transfer' && !transferSlot && !transferReady ? (
+              {isPairedMovement(type) && !transferSlot && !transferReady ? (
                 <Text style={[styles.stepHint, { color: theme.textMuted }]}>
-                  Toca un cuadro para elegir de dónde sale y a dónde va.
+                  {type === 'card_payment'
+                    ? 'Elige de dónde sale la plata y la tarjeta. La deuda baja en el mismo paso.'
+                    : 'Toca un cuadro para elegir de dónde sale y a dónde va.'}
                 </Text>
               ) : null}
               {showAmountEntry ? (
               <>
               <View style={styles.heroRow}>
-                {type !== 'transfer' ? (
+                {!isPairedMovement(type) ? (
                   <Pressable
                     onPress={() => setStep('category')}
                     accessibilityRole="button"
@@ -1031,12 +1108,12 @@ export function QuickAddTransactionModal({
               <Field
                 value={merchant}
                 onChangeText={setMerchant}
-                placeholder={type === 'transfer' ? 'Nota' : 'Comercio o descripción'}
+                placeholder={isPairedMovement(type) ? 'Nota' : 'Comercio o descripción'}
                 placeholderTextColor={theme.textMuted}
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
               />
 
-              {type !== 'transfer' ? (
+              {!isPairedMovement(type) ? (
               <>
               <Text style={[styles.blockTitle, { color: theme.text }]}>
                 {type === 'expense' ? 'Sale de' : 'Entra a'}
@@ -1729,7 +1806,7 @@ const styles = StyleSheet.create({
   blockTitle: { fontWeight: '700', marginBottom: 6, marginTop: 2 },
   segmentRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   segment: { flex: 1, borderWidth: 1, borderRadius: 12, paddingVertical: 10, alignItems: 'center' },
-  segmentLabel: { fontWeight: '700' },
+  segmentLabel: { fontWeight: '700', fontSize: 12 },
   input: {
     borderWidth: 1,
     borderRadius: 12,

@@ -82,8 +82,8 @@ export function CardDetailScreen() {
               <Ionicons name="calendar-outline" size={16} color={theme.warning} />
               <Text style={[styles.reminderText, { color: theme.text }]}>
                 Pago el día {card.dueDay}
-                {card.statementDay ? ` · Corte el día ${card.statementDay}` : ''}. Es un aviso, no un gasto. El pago es una
-                transferencia desde tu banco.
+                {card.statementDay ? ` · Corte el día ${card.statementDay}` : ''}. El pago sale de tu banco y baja esta
+                deuda en el mismo paso.
               </Text>
             </View>
           ) : null}
@@ -99,7 +99,7 @@ export function CardDetailScreen() {
           <Text style={[styles.empty, { color: theme.textMuted }]}>Todavía no hay compras ni pagos en esta tarjeta.</Text>
         ) : (
           movements.map((movement) => {
-            const isPayment = movement.type === 'transfer';
+            const isPayment = movement.type === 'transfer' || movement.type === 'card_payment';
             return (
               <PremiumCard key={movement.id}>
                 <View style={styles.row}>
@@ -128,9 +128,10 @@ export function CardDetailScreen() {
         <QuickAddTransactionModal
           open={payOpen}
           onClose={() => setPayOpen(false)}
-          initialType="transfer"
+          initialType="card_payment"
           presetAccountId={payFromId}
           presetDestinationAccountId={card.accountId}
+          presetAmount={debt}
         />
       ) : null}
 

@@ -19,6 +19,7 @@ import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatMoney, formatQuantity, formatShortDate } from '../../core/utils/format';
 import {
   ACCOUNT_SECTION_ORDER,
+  accountLast4,
   getAccountDisplayCurrency,
   getAccountDisplayValue,
   getAccountKindLabel,
@@ -49,6 +50,7 @@ export function AccountsScreen() {
   const navigation = useNavigation<Nav>();
   const baseCurrency = useFinanceStore((state) => state.settings.currency);
   const accounts = useFinanceStore((state) => state.accounts);
+  const cards = useFinanceStore((state) => state.cards);
   const holdings = useFinanceStore((state) => state.holdings);
   const applyMarketQuotes = useFinanceStore((state) => state.applyMarketQuotes);
 
@@ -248,6 +250,10 @@ export function AccountsScreen() {
                     ? holdingsForAccount(holdings, account.id)
                     : [];
                   const iconName = (account.icon ?? 'wallet-outline') as keyof typeof Ionicons.glyphMap;
+                  const linkedCard = cards.find((card) => card.accountId === account.id);
+                  const digits =
+                    accountLast4(account) ??
+                    (linkedCard && /^\d{4}$/.test(linkedCard.last4) ? linkedCard.last4 : undefined);
                   const positionMeta =
                     positions.length === 1
                       ? `${formatQuantity(positions[0].quantity)} × ${positions[0].symbol}${
@@ -279,6 +285,7 @@ export function AccountsScreen() {
                             ) : (
                               <Text style={[styles.accountMeta, { color: theme.textMuted }]}>
                                 {account.provider}
+                                {digits ? ` · **** ${digits}` : ''}
                                 {liability ? ' · Dinero que debo' : ''}
                                 {account.excludeFromTotal ? ' · Excluida del total' : ''}
                               </Text>

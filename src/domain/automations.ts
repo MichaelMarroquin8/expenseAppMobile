@@ -50,6 +50,7 @@ const cloneOccurrence = (template: Transaction, day: Date, id: string): Transact
   recurring: false,
   source: 'manual',
   recurringSourceId: template.id,
+  updatedAt: new Date().toISOString(),
 });
 
 /**
@@ -101,7 +102,7 @@ export const catchUpRecurring = (
 
     if (!templateChanged) return template;
     changed = true;
-    return { ...template, generatedPeriods: periodKeys };
+    return { ...template, generatedPeriods: periodKeys, updatedAt: new Date().toISOString() };
   });
 
   if (!changed) return { transactions, created: [] };

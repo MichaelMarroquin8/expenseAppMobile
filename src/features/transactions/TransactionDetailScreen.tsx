@@ -19,6 +19,7 @@ const TYPE_LABEL: Record<Transaction['type'], string> = {
   expense: 'Gasto',
   income: 'Ingreso',
   transfer: 'Transferencia',
+  card_payment: 'Pago de tarjeta',
 };
 
 const SOURCE_LABEL: Record<Transaction['source'], string> = {
@@ -64,7 +65,7 @@ export function TransactionDetailScreen() {
     ? accounts.find((account) => account.id === tx.destinationAccountId)
     : undefined;
   const accountLabel =
-    tx.type === 'transfer'
+    tx.type === 'transfer' || tx.type === 'card_payment'
       ? `${sourceAccount?.name ?? 'Cuenta'} → ${destinationAccount?.name ?? 'Cuenta'}`
       : (sourceAccount?.name ?? 'Sin cuenta');
   const signedAmount = `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}${formatMoney(tx.amount, currency)}`;

@@ -31,6 +31,7 @@ import {
   ACCOUNT_KIND_LABELS,
   ACCOUNT_KIND_OPTIONS,
   defaultIconForKind,
+  isBankAccount,
   isInvestmentKind,
   isLiabilityKind,
   isReceivableKind,
@@ -63,6 +64,7 @@ export function AccountFormScreen() {
 
   const defaultCurrency = useFinanceStore((state) => state.settings.currency);
   const accounts = useFinanceStore((state) => state.accounts);
+  const cards = useFinanceStore((state) => state.cards);
   const holdings = useFinanceStore((state) => state.holdings);
   const upsertAccount = useFinanceStore((state) => state.upsertAccount);
   const upsertReceivableDebt = useFinanceStore((state) => state.upsertReceivableDebt);
@@ -84,6 +86,7 @@ export function AccountFormScreen() {
   );
   const [icon, setIcon] = useState(existing?.icon ?? defaultIconForKind(kind));
   const [note, setNote] = useState(existing?.note ?? '');
+  const [last4, setLast4] = useState(existing?.last4 ?? '');
   const [excludeFromTotal, setExcludeFromTotal] = useState(existing?.excludeFromTotal ?? false);
   const [kindPickerOpen, setKindPickerOpen] = useState(false);
   const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
@@ -97,6 +100,19 @@ export function AccountFormScreen() {
   const investmentMode = isInvestmentKind(kind);
   const liabilityMode = isLiabilityKind(kind);
   const receivableMode = isReceivableKind(kind);
+  const bankMode = isBankAccount(kind);
+  const redirected = useRef(false);
+
+  useLayoutEffect(() => {
+    if (redirected.current || !existing || normalizeAccountKind(existing.kind) !== 'credit_card') return;
+    redirected.current = true;
+    const card = cards.find((item) => item.accountId === existing.id);
+    (
+      navigation as unknown as {
+        replace: (screen: string, params: { cardId?: string; accountId: string }) => void;
+      }
+    ).replace('CardForm', { cardId: card?.id, accountId: existing.id });
+  }, [cards, existing, navigation]);
   const draftTotal = useMemo(
     () => drafts.reduce((sum, draft) => sum + (Number(draft.principalRaw) || 0), 0),
     [drafts],
@@ -116,6 +132,11 @@ export function AccountFormScreen() {
     const normalizedName = name.trim() || provider.trim();
     if (!normalizedName) {
       Alert.alert('Nombre requerido', 'Escribe el nombre de la cuenta, por ejemplo Hapi o Bancolombia.');
+      return;
+    }
+    const bankDigits = last4.replace(/\D/g, '').slice(0, 4);
+    if (bankMode && bankDigits.length > 0 && bankDigits.length !== 4) {
+      Alert.alert('Dígitos incompletos', 'Escribe los 4 últimos dígitos de la cuenta o déjalo vacío.');
       return;
     }
 
@@ -145,7 +166,7 @@ export function AccountFormScreen() {
           : creatingParts
             ? 0
             : Math.max(Number(balanceRaw) || 0, 0),
-      last4: existing?.last4,
+      last4: bankMode && bankDigits.length === 4 ? bankDigits : undefined,
       currency,
       color: existing?.color ?? palette[Math.floor(Math.random() * palette.length)],
       icon,
@@ -181,6 +202,7 @@ export function AccountFormScreen() {
     navigation.goBack();
   }, [
     balanceRaw,
+    bankMode,
     currency,
     drafts,
     excludeFromTotal,
@@ -189,6 +211,7 @@ export function AccountFormScreen() {
     icon,
     investmentMode,
     kind,
+    last4,
     name,
     navigation,
     note,
@@ -507,6 +530,24 @@ export function AccountFormScreen() {
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text, borderColor: theme.border }]}
           />
+
+          {bankMode ? (
+            <>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Últimos 4 dígitos</Text>
+              <Field
+                value={last4}
+                onChangeText={(value) => setLast4(value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="1750"
+                placeholderTextColor={theme.textMuted}
+                keyboardType="number-pad"
+                maxLength={4}
+                style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+              />
+              <Text style={[styles.hint, { color: theme.textMuted }]}>
+                Con estos dígitos la cuenta aparece al agregar una tarjeta y se reconoce en los avisos del banco.
+              </Text>
+            </>
+          ) : null}
 
           <Text style={[styles.label, { color: theme.textMuted }]}>Icono</Text>
           <View style={styles.iconGrid}>

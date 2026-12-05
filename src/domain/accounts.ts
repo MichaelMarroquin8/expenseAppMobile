@@ -7,17 +7,23 @@ export const BALANCE_ADJUSTMENT_MERCHANT = 'Ajustar importe';
 export const isBalanceAdjustment = (tx: { category?: string; merchant?: string }): boolean =>
   tx.category === BALANCE_ADJUSTMENT_CATEGORY || tx.merchant === BALANCE_ADJUSTMENT_MERCHANT;
 
-/** Kinds disponibles al crear/editar (sin legacy). */
+/**
+ * Kinds disponibles al crear o editar una cuenta (sin legacy).
+ * La tarjeta de crédito se crea y se edita en Tarjetas, no en este formulario.
+ */
 export const ACCOUNT_KIND_OPTIONS: AccountKind[] = [
   'default',
   'cash',
   'debit_card',
-  'credit_card',
   'virtual',
   'investment',
   'receivable',
   'payable',
 ];
+
+/** Últimos 4 de la cuenta, listos para emparejar un aviso o una tarjeta. */
+export const accountLast4 = (account: { last4?: string }): string | undefined =>
+  typeof account.last4 === 'string' && /^\d{4}$/.test(account.last4) ? account.last4 : undefined;
 
 export const ACCOUNT_KIND_LABELS: Record<AccountKind, string> = {
   default: 'Predeterminado',
@@ -87,7 +93,9 @@ export type AccountMovementRole =
   | 'expense_source'
   | 'income_destination'
   | 'transfer_source'
-  | 'transfer_destination';
+  | 'transfer_destination'
+  | 'card_payment_source'
+  | 'card_payment_destination';
 
 const LIQUID_KINDS = new Set<AccountKind>(['default', 'cash', 'debit_card', 'virtual']);
 
@@ -98,6 +106,7 @@ export const isLiquidKind = (kind: AccountKind): boolean => LIQUID_KINDS.has(nor
  * Gasto: solo de donde sale plata o se carga una compra (líquidas y tarjeta de crédito).
  * Ingreso: solo cuentas líquidas. Pagar una deuda o aportar a una inversión es una transferencia.
  * Transferencia: el origen no puede ser una deuda; el destino puede ser cualquiera.
+ * Pago de tarjeta: sale de una cuenta líquida y entra solo a una tarjeta de crédito.
  */
 export const accountSupportsMovement = (kind: AccountKind, role: AccountMovementRole): boolean => {
   const normalized = normalizeAccountKind(kind);
@@ -110,6 +119,10 @@ export const accountSupportsMovement = (kind: AccountKind, role: AccountMovement
       return normalized !== 'payable';
     case 'transfer_destination':
       return true;
+    case 'card_payment_source':
+      return LIQUID_KINDS.has(normalized);
+    case 'card_payment_destination':
+      return normalized === 'credit_card';
     default:
       return false;
   }

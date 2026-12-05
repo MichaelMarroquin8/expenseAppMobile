@@ -64,6 +64,8 @@ service cloud.firestore {
         && (!('incomeCategories' in snapshot) || isValidList(snapshot.incomeCategories, 300))
         && (!('receivables' in snapshot) || isValidList(snapshot.receivables, 2000))
         && (!('holdings' in snapshot) || isValidList(snapshot.holdings, 2000))
+        && (!('merchantRules' in snapshot) || isValidList(snapshot.merchantRules, 200))
+        && (!('transactionTombstones' in snapshot) || isValidList(snapshot.transactionTombstones, 400))
         && snapshot.categoryIcons is map
         && isValidList(snapshot.accounts, 500)
         && isValidList(snapshot.budgets, 2000)
@@ -75,9 +77,9 @@ service cloud.firestore {
 
     function isValidTransaction(txId) {
       let data = request.resource.data;
-      return data.keys().size() <= 24
+      return data.keys().size() <= 32
         && data.id == txId
-        && data.type in ['income', 'expense', 'transfer']
+        && data.type in ['income', 'expense', 'transfer', 'card_payment']
         && data.amount is number
         && isValidString(data.currency, 4)
         && data.currency.size() >= 3
@@ -98,7 +100,8 @@ service cloud.firestore {
         && (!('accountId' in data) || isValidString(data.accountId, 80))
         && (!('destinationAccountId' in data) || isValidString(data.destinationAccountId, 80))
         && (!('detectionId' in data) || isValidString(data.detectionId, 500))
-        && (!('recurringRule' in data) || data.recurringRule in ['daily', 'weekly', 'monthly']);
+        && (!('recurringRule' in data) || data.recurringRule in ['daily', 'weekly', 'monthly'])
+        && (!('updatedAt' in data) || isValidString(data.updatedAt, 40));
     }
 
     match /users/{userId}/finance/main {

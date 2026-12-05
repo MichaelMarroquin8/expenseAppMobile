@@ -16,6 +16,8 @@ import {
   parseWalletNotification,
 } from '../domain/notificationParser';
 import { clampAccountBalance, isInvestmentKind, isLiabilityKind, isReceivableKind } from '../domain/accounts';
+import { learnMerchantRule, matchMerchantRule, sanitizeMerchantRule } from '../domain/merchantRules';
+import { sanitizeTombstone } from '../domain/syncMerge';
 import { applyMonthlyGoalContributions, catchUpRecurring } from '../domain/automations';
 import {
   absorbLegacyPositions,
@@ -29,12 +31,14 @@ import {
   Budget,
   FinanceAccount,
   InvestmentHolding,
+  MerchantRule,
   PaymentCard,
   ReceivableDebt,
   ReceivablePayment,
   SavingsGoal,
   SmsDetection,
   Transaction,
+  TransactionTombstone,
 } from '../domain/models';
 import {
   debtOutstanding,
@@ -103,6 +107,7 @@ const sanitizeAccount = (raw: unknown): FinanceAccount | null => {
     lastPrice: typeof item.lastPrice === 'number' && Number.isFinite(item.lastPrice) ? item.lastPrice : undefined,
     priceCurrency: typeof item.priceCurrency === 'string' ? item.priceCurrency : undefined,
     priceUpdatedAt: typeof item.priceUpdatedAt === 'string' ? item.priceUpdatedAt : undefined,
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
   };
 };
 
@@ -129,6 +134,16 @@ const mergeDetections = (
   return capDetections(reconcileDetections(unique, transactions));
 };
 
+const categoryFromMerchant = (
+  rules: MerchantRule[],
+  merchant: string | undefined,
+  direction: SmsDetection['direction'],
+  fallback?: string,
+): string | undefined => {
+  const kind = direction === 'in' ? 'income' : 'expense';
+  return matchMerchantRule(rules, merchant, kind)?.category ?? fallback;
+};
+
 export type CategoryKind = 'expense' | 'income';
 
 interface FinanceState {
@@ -146,6 +161,8 @@ interface FinanceState {
   goals: SavingsGoal[];
   cards: PaymentCard[];
   smsDetections: SmsDetection[];
+  merchantRules: MerchantRule[];
+  transactionTombstones: TransactionTombstone[];
   settings: AppSettings;
   finishOnboarding: () => void;
   /** Genera recurrencias vencidas y aplica el aporte mensual de las metas. */
@@ -171,6 +188,7 @@ interface FinanceState {
   alignReceivableBalance: (accountId: string) => void;
   updateTransaction: (id: string, payload: Partial<Transaction>) => void;
   deleteTransaction: (id: string) => void;
+  deleteMerchantRule: (id: string) => void;
   setBudget: (budget: Budget) => void;
   deleteBudget: (id: string) => void;
   upsertGoal: (goal: SavingsGoal) => void;
@@ -291,6 +309,8 @@ const initialSettings: AppSettings = {
   notificationPackages: [...DEFAULT_NOTIFICATION_PACKAGES],
   bridgeDebugEnabled: false,
   backgroundSyncEnabled: false,
+  appLockEnabled: false,
+  appLockBiometric: false,
 };
 
 const createId = (prefix: string) => `${prefix}_${Date.now()}_${Math.round(Math.random() * 1000)}`;
@@ -325,7 +345,7 @@ const applyAccountMovement = (
   },
   mode: 'apply' | 'revert' = 'apply',
 ): FinanceAccount[] => {
-  if (transaction.type === 'transfer') {
+  if (transaction.type === 'transfer' || transaction.type === 'card_payment') {
     if (!transaction.accountId || !transaction.destinationAccountId) return accounts;
     const factor = mode === 'apply' ? 1 : -1;
     return accounts.map((account) => {
@@ -386,6 +406,8 @@ export const useFinanceStore = create<FinanceState>()(
       goals: [],
       cards: [],
       smsDetections: [],
+      merchantRules: [],
+      transactionTombstones: [],
       settings: initialSettings,
       finishOnboarding: () => set({ onboardingDone: true }),
       catchUpAutomations: () =>
@@ -412,10 +434,20 @@ export const useFinanceStore = create<FinanceState>()(
         }),
       addTransaction: (payload) =>
         set((state) => {
-          const transactions = [{ ...payload, id: createId('tx') }, ...state.transactions];
+          const stamped: Transaction = {
+            ...payload,
+            id: createId('tx'),
+            updatedAt: new Date().toISOString(),
+          };
+          const transactions = [stamped, ...state.transactions];
+          const merchantRules =
+            stamped.type === 'expense' || stamped.type === 'income'
+              ? learnMerchantRule(state.merchantRules, stamped.merchant, stamped.category, stamped.type, stamped.updatedAt)
+              : state.merchantRules;
           return {
             transactions,
-            accounts: applyAccountMovement(state.accounts, payload, 'apply'),
+            merchantRules,
+            accounts: applyAccountMovement(state.accounts, stamped, 'apply'),
             smsDetections: reconcileDetections(state.smsDetections, transactions),
           };
         }),
@@ -473,8 +505,8 @@ export const useFinanceStore = create<FinanceState>()(
             ? state.holdings
             : state.holdings.filter((item) => item.accountId !== account.id);
           const stored = isInvestmentKind(account.kind)
-            ? syncInvestmentAccount(account, holdings)
-            : account;
+            ? syncInvestmentAccount({ ...account, updatedAt: new Date().toISOString() }, holdings)
+            : { ...account, updatedAt: new Date().toISOString() };
           return {
             holdings,
             accounts: [...state.accounts.filter((item) => item.id !== account.id), stored],
@@ -631,16 +663,33 @@ export const useFinanceStore = create<FinanceState>()(
         set((state) => {
           const existing = state.transactions.find((tx) => tx.id === id);
           if (!existing) return state;
-          const updated: Transaction = { ...existing, ...payload };
+          const updated: Transaction = { ...existing, ...payload, updatedAt: new Date().toISOString() };
           const revertedAccounts = applyAccountMovement(state.accounts, existing, 'revert');
           const nextAccounts = applyAccountMovement(revertedAccounts, updated, 'apply');
           const transactions = state.transactions.map((tx) => (tx.id === id ? updated : tx));
+          const merchantRules =
+            updated.type === 'expense' || updated.type === 'income'
+              ? learnMerchantRule(
+                  state.merchantRules,
+                  updated.merchant,
+                  updated.category,
+                  updated.type,
+                  updated.updatedAt,
+                )
+              : state.merchantRules;
           return {
             transactions,
+            merchantRules,
             accounts: nextAccounts,
             smsDetections: reconcileDetections(state.smsDetections, transactions),
           };
         }),
+      deleteMerchantRule: (id) =>
+        set((state) => ({
+          merchantRules: state.merchantRules.map((rule) =>
+            rule.id === id ? { ...rule, removed: true, updatedAt: new Date().toISOString() } : rule,
+          ),
+        })),
       deleteTransaction: (id) =>
         set((state) => {
           const target = state.transactions.find((tx) => tx.id === id);
@@ -656,6 +705,10 @@ export const useFinanceStore = create<FinanceState>()(
           });
           return {
             transactions: remainingTransactions,
+            transactionTombstones: [
+              { id, deletedAt: new Date().toISOString() },
+              ...state.transactionTombstones.filter((item) => item.id !== id),
+            ].slice(0, 400),
             accounts: applyAccountMovement(state.accounts, target, 'revert'),
             smsDetections: reconcileDetections(reopened, remainingTransactions),
           };
@@ -701,6 +754,12 @@ export const useFinanceStore = create<FinanceState>()(
               : state.cards.find((item) => item.last4 === parsed.last4);
             const candidate: SmsDetection = {
               ...parsed,
+              categoryGuess: categoryFromMerchant(
+                state.merchantRules,
+                parsed.merchant,
+                parsed.direction,
+                parsed.categoryGuess,
+              ),
               cardId: card?.id,
               status: 'pending',
               duplicate: false,
@@ -722,6 +781,12 @@ export const useFinanceStore = create<FinanceState>()(
             const card = state.cards.find((item) => item.last4 === parsed.last4);
             const candidate: SmsDetection = {
               ...parsed,
+              categoryGuess: categoryFromMerchant(
+                state.merchantRules,
+                parsed.merchant,
+                parsed.direction,
+                parsed.categoryGuess,
+              ),
               cardId: card?.id,
               status: 'pending',
               duplicate: false,
@@ -770,12 +835,18 @@ export const useFinanceStore = create<FinanceState>()(
             (detection.accountLast4 ? accountFromMask?.id : linkedCard ? linkedCard.accountId : state.accounts[0]?.id);
 
           const fromNotification = detection.channel === 'notification';
+          const kind = detection.direction === 'in' ? 'income' : 'expense';
+          const category =
+            matchMerchantRule(state.merchantRules, detection.merchant, kind)?.category ??
+            detection.categoryGuess ??
+            'Otros';
+          const updatedAt = new Date().toISOString();
           const transaction: Transaction = {
             id: createId('tx'),
-            type: detection.direction === 'in' ? 'income' : 'expense',
+            type: kind,
             amount: detection.amount,
             currency: state.settings.currency,
-            category: detection.categoryGuess ?? 'Otros',
+            category,
             tags: [
               ...(fromNotification ? [detection.bank ?? 'wallet', 'notification'] : ['sms']),
               ...(detection.accountLast4 ? ['transferencia'] : []),
@@ -788,11 +859,19 @@ export const useFinanceStore = create<FinanceState>()(
             recurring: false,
             source: fromNotification ? 'notification' : 'sms',
             detectionId: detection.id,
+            updatedAt,
           };
 
           const nextTransactions = [transaction, ...state.transactions];
           return {
             transactions: nextTransactions,
+            merchantRules: learnMerchantRule(
+              state.merchantRules,
+              transaction.merchant,
+              transaction.category,
+              kind,
+              updatedAt,
+            ),
             accounts: applyAccountMovement(state.accounts, transaction, 'apply'),
             smsDetections: reconcileDetections(
               state.smsDetections.map((item) =>
@@ -875,6 +954,8 @@ export const useFinanceStore = create<FinanceState>()(
             persistedSettings.backgroundSyncEnabled,
             currentState.settings.backgroundSyncEnabled,
           ),
+          appLockEnabled: coerceBoolean(persistedSettings.appLockEnabled, false),
+          appLockBiometric: coerceBoolean(persistedSettings.appLockBiometric, false),
         };
 
         const rawExpenseCategories =
@@ -942,6 +1023,18 @@ export const useFinanceStore = create<FinanceState>()(
                 .map((item) => sanitizeReceivableDebt(item))
                 .filter((item): item is ReceivableDebt => item != null)
             : [],
+          merchantRules: Array.isArray(persisted.merchantRules)
+            ? persisted.merchantRules
+                .map((item) => sanitizeMerchantRule(item))
+                .filter((item): item is MerchantRule => item != null)
+                .slice(0, 200)
+            : [],
+          transactionTombstones: Array.isArray(persisted.transactionTombstones)
+            ? persisted.transactionTombstones
+                .map((item) => sanitizeTombstone(item))
+                .filter((item): item is TransactionTombstone => item != null)
+                .slice(0, 400)
+            : [],
           settings: safeSettings,
         };
       },
@@ -959,6 +1052,8 @@ export const useFinanceStore = create<FinanceState>()(
         goals: state.goals,
         cards: state.cards,
         smsDetections: state.smsDetections,
+        merchantRules: state.merchantRules,
+        transactionTombstones: state.transactionTombstones,
         settings: state.settings,
       }),
     },

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
@@ -9,15 +9,20 @@ import { Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { inkSeries } from '../../core/theme/tokens';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatAmountInput, formatMoney, parseAmountInput } from '../../core/utils/format';
-import { defaultIconForKind, isBankAccount } from '../../domain/accounts';
+import { accountLast4, defaultIconForKind, isBankAccount, normalizeAccountKind } from '../../domain/accounts';
 import { cardAvailable, cardDebt } from '../../domain/cardLedger';
-import { FinanceAccount } from '../../domain/models';
+import { FinanceAccount, PaymentCard } from '../../domain/models';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
 type Nav = NativeStackNavigationProp<{
   Cards: undefined;
   CardDetail: { cardId: string };
+  CardForm: { cardId?: string; accountId?: string };
 }>;
+
+type CardFormParams = {
+  CardForm: { cardId?: string; accountId?: string };
+};
 
 type CardFieldErrors = {
   alias?: string;
@@ -36,45 +41,87 @@ const parseDay = (raw: string): number | null => {
   return day;
 };
 
-export function CardsScreen() {
+const sameBank = (account: FinanceAccount, bank: string): boolean => {
+  const key = bank.trim().toLowerCase();
+  if (!key) return false;
+  return account.provider.trim().toLowerCase() === key || account.name.trim().toLowerCase() === key;
+};
+
+type CardEditorProps = {
+  cardId?: string;
+  accountId?: string;
+  afterSave: 'reset' | 'back';
+  scrollRef?: React.RefObject<ScrollView | null>;
+};
+
+function CardEditor({ cardId, accountId, afterSave, scrollRef }: CardEditorProps) {
   const { theme } = useAppTheme();
-  const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
   const currency = useFinanceStore((state) => state.settings.currency);
   const cards = useFinanceStore((state) => state.cards);
   const accounts = useFinanceStore((state) => state.accounts);
   const upsertCard = useFinanceStore((state) => state.upsertCard);
   const upsertAccount = useFinanceStore((state) => state.upsertAccount);
-  const [alias, setAlias] = useState('');
-  const [cardType, setCardType] = useState<'credit' | 'debit'>('credit');
-  const [last4, setLast4] = useState('');
-  const [limitRaw, setLimitRaw] = useState('');
-  const [accountId, setAccountId] = useState<string | undefined>(undefined);
-  const [statementRaw, setStatementRaw] = useState('');
-  const [dueRaw, setDueRaw] = useState('');
+
+  const editingCard = cardId ? cards.find((card) => card.id === cardId) : undefined;
+  const linkedDebtAccount = useMemo(() => {
+    const debtId = editingCard?.cardType === 'credit' ? editingCard.accountId : accountId;
+    const account = debtId ? accounts.find((item) => item.id === debtId) : undefined;
+    return account && normalizeAccountKind(account.kind) === 'credit_card' ? account : undefined;
+  }, [accountId, accounts, editingCard]);
+
+  const bankAccounts = useMemo(
+    () => accounts.filter((account) => isBankAccount(account.kind) && Boolean(accountLast4(account))),
+    [accounts],
+  );
+
+  const [alias, setAlias] = useState(editingCard?.alias ?? linkedDebtAccount?.name ?? '');
+  const [cardType, setCardType] = useState<'credit' | 'debit'>(
+    editingCard?.cardType ?? (linkedDebtAccount ? 'credit' : 'credit'),
+  );
+  const [last4, setLast4] = useState(editingCard?.last4 ?? '');
+  const [limitRaw, setLimitRaw] = useState(
+    editingCard?.limit != null ? String(editingCard.limit) : '',
+  );
+  const [selectedBankId, setSelectedBankId] = useState<string | undefined>(() => {
+    if (!editingCard) return undefined;
+    return bankAccounts.find((account) => sameBank(account, editingCard.bank))?.id;
+  });
+  const [statementRaw, setStatementRaw] = useState(
+    editingCard?.statementDay != null ? String(editingCard.statementDay) : '',
+  );
+  const [dueRaw, setDueRaw] = useState(editingCard?.dueDay != null ? String(editingCard.dueDay) : '');
   const [errors, setErrors] = useState<CardFieldErrors>({});
-  const scrollRef = useRef<ScrollView>(null);
   const last4Ref = useRef<TextInput>(null);
   const limitRef = useRef<TextInput>(null);
   const dueRef = useRef<TextInput>(null);
 
-  const bankAccounts = useMemo(
-    () => accounts.filter((account) => isBankAccount(account.kind)),
-    [accounts],
-  );
-  const selectedBank = bankAccounts.find((account) => account.id === accountId);
+  const selectedBank = bankAccounts.find((account) => account.id === selectedBankId);
+  const editing = Boolean(editingCard || linkedDebtAccount);
+  const typeLocked = editing;
 
   const clearError = (field: keyof CardFieldErrors) => {
     setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
   };
 
   const selectType = (next: 'credit' | 'debit') => {
+    if (typeLocked) return;
     setCardType(next);
-    setAccountId(undefined);
+    setSelectedBankId(undefined);
     setErrors({});
   };
 
-  const createCard = () => {
+  const resetForm = () => {
+    setAlias('');
+    setLast4('');
+    setLimitRaw('');
+    setSelectedBankId(undefined);
+    setStatementRaw('');
+    setDueRaw('');
+    setErrors({});
+  };
+
+  const saveCard = () => {
     const normalizedAlias = alias.trim();
     const normalizedBank = (selectedBank?.provider.trim() || selectedBank?.name.trim() || '').trim();
     const normalizedLast4 = last4.replace(/\D/g, '').slice(-4);
@@ -86,7 +133,7 @@ export function CardsScreen() {
     if (!selectedBank || !normalizedBank) {
       nextErrors.bank =
         bankAccounts.length === 0
-          ? 'Crea primero una cuenta de banco en Más, dentro de Cuentas.'
+          ? 'En Cuentas, abre el banco y anota sus últimos 4 dígitos.'
           : 'Elige la cuenta de banco de esta tarjeta.';
     }
     if (normalizedLast4.length !== 4) {
@@ -95,7 +142,9 @@ export function CardsScreen() {
       normalizedBank &&
       cards.some(
         (card) =>
-          card.last4 === normalizedLast4 && card.bank.trim().toLowerCase() === normalizedBank.toLowerCase(),
+          card.id !== editingCard?.id &&
+          card.last4 === normalizedLast4 &&
+          card.bank.trim().toLowerCase() === normalizedBank.toLowerCase(),
       )
     ) {
       nextErrors.last4 = 'Ya guardaste una tarjeta de ese banco con esos 4 dígitos.';
@@ -106,31 +155,38 @@ export function CardsScreen() {
     }
     if (nextErrors.alias || nextErrors.bank || nextErrors.last4 || nextErrors.limit || nextErrors.days) {
       setErrors(nextErrors);
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      scrollRef?.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     if (!selectedBank) return;
 
-    const color = palette[Math.floor(Math.random() * palette.length)];
+    const color = editingCard?.color ?? linkedDebtAccount?.color ?? palette[Math.floor(Math.random() * palette.length)];
     let linkedAccountId = selectedBank.id;
     if (cardType === 'credit') {
-      const debtAccount: FinanceAccount = {
-        id: `acc_${Date.now()}`,
-        name: normalizedAlias,
-        provider: normalizedBank,
-        kind: 'credit_card',
-        balance: 0,
-        currency: selectedBank.currency || currency,
-        color,
-        icon: defaultIconForKind('credit_card'),
-      };
+      const debtAccount: FinanceAccount = linkedDebtAccount
+        ? {
+            ...linkedDebtAccount,
+            name: normalizedAlias,
+            provider: normalizedBank,
+            currency: selectedBank.currency || linkedDebtAccount.currency || currency,
+            icon: linkedDebtAccount.icon ?? defaultIconForKind('credit_card'),
+          }
+        : {
+            id: `acc_${Date.now()}`,
+            name: normalizedAlias,
+            provider: normalizedBank,
+            kind: 'credit_card',
+            balance: 0,
+            currency: selectedBank.currency || currency,
+            color,
+            icon: defaultIconForKind('credit_card'),
+          };
       upsertAccount(debtAccount);
       linkedAccountId = debtAccount.id;
     }
 
-    setErrors({});
-    upsertCard({
-      id: `card_${Date.now()}`,
+    const nextCard: PaymentCard = {
+      id: editingCard?.id ?? `card_${Date.now()}`,
       alias: normalizedAlias,
       bank: normalizedBank,
       cardType,
@@ -141,14 +197,252 @@ export function CardsScreen() {
       limit: cardType === 'credit' && limit > 0 ? limit : undefined,
       statementDay: cardType === 'credit' ? statement ?? undefined : undefined,
       dueDay: cardType === 'credit' ? due ?? undefined : undefined,
-    });
-    setAlias('');
-    setLast4('');
-    setLimitRaw('');
-    setAccountId(undefined);
-    setStatementRaw('');
-    setDueRaw('');
+    };
+    setErrors({});
+    upsertCard(nextCard);
+    if (afterSave === 'back') {
+      navigation.goBack();
+      return;
+    }
+    resetForm();
   };
+
+  return (
+      <PremiumCard>
+        <Text style={[styles.formTitle, { color: theme.text }]}>
+          {editing ? 'Editar tarjeta' : 'Agregar tarjeta'}
+        </Text>
+        {errors.alias || errors.bank || errors.last4 || errors.limit || errors.days ? (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[styles.errorBanner, { backgroundColor: `${theme.danger}18`, borderColor: theme.danger }]}
+          >
+            <Ionicons name="alert-circle" size={18} color={theme.danger} />
+            <Text style={[styles.errorText, { color: theme.danger }]}>
+              Revisa los campos marcados para guardar la tarjeta.
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.segmentRow}>
+          {(['credit', 'debit'] as const).map((item) => (
+            <Pressable
+              key={item}
+              onPress={() => selectType(item)}
+              disabled={typeLocked}
+              style={[
+                styles.segment,
+                { borderColor: theme.border },
+                item === cardType && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
+                typeLocked && item !== cardType && { opacity: 0.45 },
+              ]}
+            >
+              <Text style={[styles.segmentText, { color: theme.text }]}>
+                {item === 'credit' ? 'Crédito' : 'Débito'}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <View style={styles.inlineFields}>
+          <Field
+            value={alias}
+            onChangeText={(value) => {
+              setAlias(value);
+              if (value.trim()) clearError('alias');
+            }}
+            onSubmitEditing={() => last4Ref.current?.focus()}
+            returnKeyType="next"
+            blurOnSubmit={false}
+            autoCorrect={false}
+            placeholder="Nombre"
+            placeholderTextColor={theme.textMuted}
+            style={[
+              styles.input,
+              styles.aliasInput,
+              { color: theme.text, borderColor: errors.alias ? theme.danger : theme.border },
+            ]}
+          />
+          <Field
+            ref={last4Ref}
+            value={last4}
+            onChangeText={(value) => {
+              const digits = value.replace(/\D/g, '').slice(0, 4);
+              setLast4(digits);
+              if (digits.length === 4) {
+                clearError('last4');
+                if (cardType === 'credit') limitRef.current?.focus();
+              }
+            }}
+            placeholder="4 dígitos"
+            placeholderTextColor={theme.textMuted}
+            keyboardType="number-pad"
+            maxLength={4}
+            style={[
+              styles.input,
+              styles.last4Input,
+              { color: theme.text, borderColor: errors.last4 ? theme.danger : theme.border },
+            ]}
+          />
+        </View>
+        {errors.alias ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.alias}</Text> : null}
+        {errors.last4 ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.last4}</Text> : null}
+
+        {cardType === 'credit' ? (
+          <>
+            <Text style={[styles.pickerTitle, { color: errors.limit || errors.days ? theme.danger : theme.text }]}>
+              Cupo y días
+            </Text>
+            <View style={styles.inlineFields}>
+              <Field
+                ref={limitRef}
+                value={formatAmountInput(limitRaw, currency)}
+                onChangeText={(value) => {
+                  setLimitRaw(parseAmountInput(value, currency));
+                  if (Number(parseAmountInput(value, currency)) > 0) clearError('limit');
+                }}
+                placeholder={`Cupo ${currency}`}
+                placeholderTextColor={theme.textMuted}
+                keyboardType="decimal-pad"
+                style={[
+                  styles.input,
+                  styles.limitInput,
+                  { color: theme.text, borderColor: errors.limit ? theme.danger : theme.border },
+                ]}
+              />
+              <Field
+                value={statementRaw}
+                onChangeText={(value) => {
+                  const digits = value.replace(/\D/g, '').slice(0, 2);
+                  setStatementRaw(digits);
+                  clearError('days');
+                  if (digits.length === 2) dueRef.current?.focus();
+                }}
+                placeholder="Corte"
+                placeholderTextColor={theme.textMuted}
+                keyboardType="number-pad"
+                maxLength={2}
+                style={[
+                  styles.input,
+                  styles.dayInput,
+                  { color: theme.text, borderColor: errors.days ? theme.danger : theme.border },
+                ]}
+              />
+              <Field
+                ref={dueRef}
+                value={dueRaw}
+                onChangeText={(value) => {
+                  setDueRaw(value.replace(/\D/g, '').slice(0, 2));
+                  clearError('days');
+                }}
+                placeholder="Pago"
+                placeholderTextColor={theme.textMuted}
+                keyboardType="number-pad"
+                maxLength={2}
+                style={[
+                  styles.input,
+                  styles.dayInput,
+                  { color: theme.text, borderColor: errors.days ? theme.danger : theme.border },
+                ]}
+              />
+            </View>
+            {errors.limit ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.limit}</Text> : null}
+            {errors.days ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.days}</Text> : null}
+          </>
+        ) : null}
+
+        <Text style={[styles.pickerTitle, { color: errors.bank ? theme.danger : theme.text }]}>
+          Cuenta del banco
+        </Text>
+        <Text style={[styles.hint, { color: theme.textMuted }]}>
+          {bankAccounts.length === 0
+            ? 'Solo aparecen las cuentas de banco que ya tienen los últimos 4 dígitos. Anótalos al editar la cuenta.'
+            : cardType === 'credit'
+              ? 'La deuda de la tarjeta se guarda en una cuenta de este banco y sigue visible en Cuentas.'
+              : 'Las compras salen de esta cuenta el mismo día.'}
+        </Text>
+        {bankAccounts.length === 0 ? (
+          <Text style={[styles.fieldError, { color: theme.textMuted, marginTop: 0 }]}>
+            En Cuentas, abre el banco y anota sus últimos 4 dígitos.
+          </Text>
+        ) : (
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.dayRow}
+          >
+            {bankAccounts.map((account) => {
+              const selected = account.id === selectedBankId;
+              const digits = accountLast4(account);
+              return (
+                <Pressable
+                  key={account.id}
+                  onPress={() => {
+                    setSelectedBankId(account.id);
+                    clearError('bank');
+                  }}
+                  style={[
+                    styles.dayChip,
+                    { borderColor: errors.bank ? theme.danger : theme.border, paddingHorizontal: 12 },
+                    selected && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
+                  ]}
+                >
+                  <Text style={[styles.dayText, { color: selected ? theme.primary : theme.text }]}>
+                    {account.name}
+                    {digits ? ` · ${digits}` : ''}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+        {errors.bank ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.bank}</Text> : null}
+
+        <Pressable style={[styles.saveButton, { backgroundColor: theme.primary }]} onPress={saveCard}>
+          <Text style={styles.saveButtonText}>{editing ? 'Guardar cambios' : 'Guardar tarjeta'}</Text>
+        </Pressable>
+      </PremiumCard>
+  );
+}
+
+export function CardFormScreen() {
+  const navigation = useNavigation<Nav>();
+  const insets = useSafeAreaInsets();
+  const route = useRoute<RouteProp<CardFormParams, 'CardForm'>>();
+  const cards = useFinanceStore((state) => state.cards);
+  const scrollRef = useRef<ScrollView>(null);
+  const accountId = route.params?.accountId;
+  const cardId =
+    route.params?.cardId ?? (accountId ? cards.find((card) => card.accountId === accountId)?.id : undefined);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({ title: cardId || accountId ? 'Editar tarjeta' : 'Agregar tarjeta' });
+  }, [accountId, cardId, navigation]);
+
+  return (
+    <Screen>
+      <KeyboardSafeScroll
+        ref={scrollRef}
+        style={styles.flex}
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 24, 32) }]}
+      >
+        <CardEditor cardId={cardId} accountId={accountId} afterSave="back" scrollRef={scrollRef} />
+      </KeyboardSafeScroll>
+    </Screen>
+  );
+}
+
+export function CardsScreen() {
+  const { theme } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation<Nav>();
+  const currency = useFinanceStore((state) => state.settings.currency);
+  const cards = useFinanceStore((state) => state.cards);
+  const accounts = useFinanceStore((state) => state.accounts);
+  const scrollRef = useRef<ScrollView>(null);
 
   return (
     <Screen>
@@ -159,193 +453,7 @@ export function CardsScreen() {
         contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 24, 32) }]}
       >
         <SectionTitle title="Tarjetas y métodos de pago" subtitle="Solo se guardan últimos 4 dígitos" />
-
-        <PremiumCard>
-          <Text style={[styles.formTitle, { color: theme.text }]}>Agregar tarjeta</Text>
-          {errors.alias || errors.bank || errors.last4 || errors.limit || errors.days ? (
-            <View
-              accessibilityLiveRegion="polite"
-              style={[styles.errorBanner, { backgroundColor: `${theme.danger}18`, borderColor: theme.danger }]}
-            >
-              <Ionicons name="alert-circle" size={18} color={theme.danger} />
-              <Text style={[styles.errorText, { color: theme.danger }]}>
-                Revisa los campos marcados para guardar la tarjeta.
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={styles.segmentRow}>
-            {(['credit', 'debit'] as const).map((item) => (
-              <Pressable
-                key={item}
-                onPress={() => selectType(item)}
-                style={[
-                  styles.segment,
-                  { borderColor: theme.border },
-                  item === cardType && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
-                ]}
-              >
-                <Text style={[styles.segmentText, { color: theme.text }]}>
-                  {item === 'credit' ? 'Crédito' : 'Débito'}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={styles.inlineFields}>
-            <Field
-              value={alias}
-              onChangeText={(value) => {
-                setAlias(value);
-                if (value.trim()) clearError('alias');
-              }}
-              onSubmitEditing={() => last4Ref.current?.focus()}
-              returnKeyType="next"
-              blurOnSubmit={false}
-              autoCorrect={false}
-              placeholder="Nombre"
-              placeholderTextColor={theme.textMuted}
-              style={[
-                styles.input,
-                styles.aliasInput,
-                { color: theme.text, borderColor: errors.alias ? theme.danger : theme.border },
-              ]}
-            />
-            <Field
-              ref={last4Ref}
-              value={last4}
-              onChangeText={(value) => {
-                const digits = value.replace(/\D/g, '').slice(0, 4);
-                setLast4(digits);
-                if (digits.length === 4) {
-                  clearError('last4');
-                  if (cardType === 'credit') limitRef.current?.focus();
-                }
-              }}
-              placeholder="4 dígitos"
-              placeholderTextColor={theme.textMuted}
-              keyboardType="number-pad"
-              maxLength={4}
-              style={[
-                styles.input,
-                styles.last4Input,
-                { color: theme.text, borderColor: errors.last4 ? theme.danger : theme.border },
-              ]}
-            />
-          </View>
-          {errors.alias ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.alias}</Text> : null}
-          {errors.last4 ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.last4}</Text> : null}
-
-          {cardType === 'credit' ? (
-            <>
-              <Text style={[styles.pickerTitle, { color: errors.limit || errors.days ? theme.danger : theme.text }]}>
-                Cupo y días
-              </Text>
-              <View style={styles.inlineFields}>
-                <Field
-                  ref={limitRef}
-                  value={formatAmountInput(limitRaw, currency)}
-                  onChangeText={(value) => {
-                    setLimitRaw(parseAmountInput(value, currency));
-                    if (Number(parseAmountInput(value, currency)) > 0) clearError('limit');
-                  }}
-                  placeholder={`Cupo ${currency}`}
-                  placeholderTextColor={theme.textMuted}
-                  keyboardType="decimal-pad"
-                  style={[
-                    styles.input,
-                    styles.limitInput,
-                    { color: theme.text, borderColor: errors.limit ? theme.danger : theme.border },
-                  ]}
-                />
-                <Field
-                  value={statementRaw}
-                  onChangeText={(value) => {
-                    const digits = value.replace(/\D/g, '').slice(0, 2);
-                    setStatementRaw(digits);
-                    clearError('days');
-                    if (digits.length === 2) dueRef.current?.focus();
-                  }}
-                  placeholder="Corte"
-                  placeholderTextColor={theme.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  style={[
-                    styles.input,
-                    styles.dayInput,
-                    { color: theme.text, borderColor: errors.days ? theme.danger : theme.border },
-                  ]}
-                />
-                <Field
-                  ref={dueRef}
-                  value={dueRaw}
-                  onChangeText={(value) => {
-                    setDueRaw(value.replace(/\D/g, '').slice(0, 2));
-                    clearError('days');
-                  }}
-                  placeholder="Pago"
-                  placeholderTextColor={theme.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  style={[
-                    styles.input,
-                    styles.dayInput,
-                    { color: theme.text, borderColor: errors.days ? theme.danger : theme.border },
-                  ]}
-                />
-              </View>
-              {errors.limit ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.limit}</Text> : null}
-              {errors.days ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.days}</Text> : null}
-            </>
-          ) : null}
-
-          <Text style={[styles.pickerTitle, { color: errors.bank ? theme.danger : theme.text }]}>
-            Cuenta del banco
-          </Text>
-          <Text style={[styles.hint, { color: theme.textMuted }]}>
-            {cardType === 'credit'
-              ? 'La deuda de la tarjeta se guarda en una cuenta nueva de este banco.'
-              : 'Las compras salen de esta cuenta el mismo día.'}
-          </Text>
-          {bankAccounts.length === 0 ? (
-            <Text style={[styles.fieldError, { color: theme.textMuted, marginTop: 0 }]}>
-              Crea primero una cuenta de banco en Más, dentro de Cuentas.
-            </Text>
-          ) : (
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.dayRow}
-            >
-              {bankAccounts.map((account) => {
-                const selected = account.id === accountId;
-                return (
-                  <Pressable
-                    key={account.id}
-                    onPress={() => {
-                      setAccountId(account.id);
-                      clearError('bank');
-                    }}
-                    style={[
-                      styles.dayChip,
-                      { borderColor: errors.bank ? theme.danger : theme.border, paddingHorizontal: 12 },
-                      selected && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
-                    ]}
-                  >
-                    <Text style={[styles.dayText, { color: selected ? theme.primary : theme.text }]}>{account.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
-          {errors.bank ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.bank}</Text> : null}
-
-          <Pressable style={[styles.saveButton, { backgroundColor: theme.primary }]} onPress={createCard}>
-            <Text style={styles.saveButtonText}>Guardar tarjeta</Text>
-          </Pressable>
-        </PremiumCard>
+        <CardEditor afterSave="reset" scrollRef={scrollRef} />
 
         {cards.map((card) => {
           const debt = cardDebt(card, accounts);

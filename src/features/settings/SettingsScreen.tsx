@@ -14,6 +14,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { clearNativeRejectionLog } from '../sms/androidNotificationAuto';
 import { useCaptureBridge } from '../sms/CaptureBridgeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
+import { AppLockCard } from '../lock/AppLockCard';
 
 const THEME_MODES = [
   { id: 'light', label: 'Claro' },
@@ -25,6 +26,7 @@ const MODULES = [
   { label: 'Cuentas', route: 'Accounts' },
   { label: 'Tarjetas', route: 'Cards' },
   { label: 'Categorías', route: 'Categories' },
+  { label: 'Comercios', route: 'MerchantRules' },
   { label: 'Presupuestos', route: 'Budgets' },
   { label: 'Metas de ahorro', route: 'Goals' },
 ] as const;
@@ -245,7 +247,7 @@ export function SettingsScreen() {
             <View style={styles.navText}>
               <Text style={[styles.title, { color: theme.text }]}>Recordatorios</Text>
               <Text style={[styles.note, { color: theme.textMuted }]}>
-                En el inicio: corte, pago, presupuesto y metas
+                Aviso en el teléfono a las 9:00: corte, pago si hay deuda y meta el día 1
               </Text>
             </View>
             <Switch
@@ -254,6 +256,8 @@ export function SettingsScreen() {
             />
           </View>
         </PremiumCard>
+
+        <AppLockCard />
 
         <PremiumCard>
           <Pressable

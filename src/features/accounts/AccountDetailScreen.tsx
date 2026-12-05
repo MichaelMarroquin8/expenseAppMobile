@@ -30,6 +30,7 @@ import {
   isInvestmentKind,
   isLiabilityKind,
   isReceivableKind,
+  normalizeAccountKind,
 } from '../../domain/accounts';
 import { summarizePositions } from '../../domain/investments';
 import { FinanceAccount, Transaction } from '../../domain/models';
@@ -73,7 +74,7 @@ const movementAmount = (tx: Transaction, account: FinanceAccount): number => {
 const signedDelta = (tx: Transaction, account: FinanceAccount): number => {
   const amount = movementAmount(tx, account);
   const liability = isLiabilityKind(account.kind);
-  if (tx.type === 'transfer') {
+  if (tx.type === 'transfer' || tx.type === 'card_payment') {
     if (tx.accountId === account.id) return liability ? amount : -amount;
     if (tx.destinationAccountId === account.id) return liability ? -amount : amount;
     return 0;
@@ -89,6 +90,7 @@ export function AccountDetailScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<DetailRoute>();
   const accounts = useFinanceStore((state) => state.accounts);
+  const cards = useFinanceStore((state) => state.cards);
   const holdings = useFinanceStore((state) => state.holdings);
   const transactions = useFinanceStore((state) => state.transactions);
   const settingsCurrency = useFinanceStore((state) => state.settings.currency);
@@ -118,7 +120,14 @@ export function AccountDetailScreen() {
       headerRight: () =>
         account ? (
           <Pressable
-            onPress={() => navigation.navigate('AccountForm', { accountId: account.id })}
+            onPress={() => {
+              if (normalizeAccountKind(account.kind) === 'credit_card') {
+                const card = cards.find((item) => item.accountId === account.id);
+                navigation.navigate('CardForm', { accountId: account.id, cardId: card?.id });
+                return;
+              }
+              navigation.navigate('AccountForm', { accountId: account.id });
+            }}
             hitSlop={10}
             style={styles.headerBtn}
             accessibilityRole="button"
@@ -128,7 +137,7 @@ export function AccountDetailScreen() {
           </Pressable>
         ) : null,
     });
-  }, [account, navigation, theme.text]);
+  }, [account, cards, navigation, theme.text]);
 
   const investment = account ? isInvestmentKind(account.kind) : false;
   const receivable = account ? isReceivableKind(account.kind) : false;
@@ -180,7 +189,7 @@ export function AccountDetailScreen() {
     let expense = 0;
     let income = 0;
     for (const tx of monthMovements) {
-      if (isBalanceAdjustment(tx) || tx.type === 'transfer') continue;
+      if (isBalanceAdjustment(tx) || tx.type === 'transfer' || tx.type === 'card_payment') continue;
       if (tx.accountId !== account.id) continue;
       const amount = movementAmount(tx, account);
       if (tx.type === 'expense') expense += amount;
@@ -268,7 +277,7 @@ export function AccountDetailScreen() {
 
   const movementTitle = (tx: Transaction): string => {
     if (isBalanceAdjustment(tx)) return BALANCE_ADJUSTMENT_MERCHANT;
-    if (tx.type === 'transfer') {
+    if (tx.type === 'transfer' || tx.type === 'card_payment') {
       const source = accounts.find((item) => item.id === tx.accountId)?.name ?? 'Cuenta';
       const destination =
         accounts.find((item) => item.id === tx.destinationAccountId)?.name ?? 'Cuenta';
@@ -356,7 +365,7 @@ export function AccountDetailScreen() {
                 const adjustment = isBalanceAdjustment(tx);
                 const icon: keyof typeof Ionicons.glyphMap = adjustment
                   ? 'options'
-                  : tx.type === 'transfer'
+                  : tx.type === 'transfer' || tx.type === 'card_payment'
                     ? 'swap-horizontal'
                     : delta >= 0
                       ? 'arrow-down'

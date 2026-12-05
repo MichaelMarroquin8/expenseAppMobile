@@ -9,6 +9,8 @@ import { BootScreen, SPLASH_BACKGROUND } from './BootScreen';
 import { MainNavigator } from './navigation/MainNavigator';
 import { AppThemeProvider, useAppTheme } from '../core/theme/ThemeProvider';
 import { CaptureBridgeProvider } from '../features/sms/CaptureBridgeProvider';
+import { AppLockGate } from '../features/lock/AppLockGate';
+import { useFinanceReminders } from '../features/reminders/useFinanceReminders';
 import { useFinanceStore } from '../store/useFinanceStore';
 
 void SplashScreen.preventAutoHideAsync();
@@ -53,10 +55,15 @@ function RootSwitch() {
   }, []);
 
   const booting = (loading || !hydrated) && !bootTimedOut;
+  useFinanceReminders(hydrated);
 
   return (
     <View style={[styles.root, { backgroundColor: booting ? SPLASH_BACKGROUND : theme.background }]}>
-      {booting ? <BootScreen /> : onboardingDone ? <MainNavigator /> : <OnboardingScreen />}
+      {booting ? (
+        <BootScreen />
+      ) : (
+        <AppLockGate>{onboardingDone ? <MainNavigator /> : <OnboardingScreen />}</AppLockGate>
+      )}
       <StatusBar style={booting || activeMode === 'dark' ? 'light' : 'dark'} />
     </View>
   );

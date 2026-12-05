@@ -19,7 +19,7 @@ import { useFinanceStore } from "../../store/useFinanceStore";
 import { QuickAddTransactionModal } from "./QuickAddTransactionModal";
 import { SwipeableRow } from "./SwipeableRow";
 
-type MovementFilter = "all" | "expense" | "income" | "transfer";
+type MovementFilter = "all" | "expense" | "income" | "transfer" | "card_payment";
 
 const formatDayHeader = (isoDate: string) =>
   new Intl.DateTimeFormat("es-CO", {
@@ -304,7 +304,8 @@ export function TransactionsScreen() {
                 [
                   { id: "expense", label: "Gastos" },
                   { id: "income", label: "Ingresos" },
-                  { id: "transfer", label: "Transferencias" },
+                  { id: "transfer", label: "Movim." },
+                  { id: "card_payment", label: "Pagos" },
                 ] as const
               ).map((item) => (
                 <Pressable
@@ -526,7 +527,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     alignItems: "center",
   },
-  segmentText: { fontWeight: "600" },
+  segmentText: { fontWeight: "600", fontSize: 12 },
   input: {
     borderWidth: 1,
     borderRadius: 12,

@@ -1,6 +1,6 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { firebaseDb } from './firebase';
-import { AppSettings, Budget, FinanceAccount, InvestmentHolding, PaymentCard, ReceivableDebt, SavingsGoal, SmsDetection, Transaction } from '../domain/models';
+import { AppSettings, Budget, FinanceAccount, InvestmentHolding, MerchantRule, PaymentCard, ReceivableDebt, SavingsGoal, SmsDetection, Transaction, TransactionTombstone } from '../domain/models';
 
 export interface FinanceCloudSnapshot {
   onboardingDone: boolean;
@@ -16,6 +16,10 @@ export interface FinanceCloudSnapshot {
   goals: SavingsGoal[];
   cards: PaymentCard[];
   smsDetections: SmsDetection[];
+  /** Reglas aprendidas de comercio. Ausente en documentos anteriores. */
+  merchantRules?: MerchantRule[];
+  /** Borrados que el otro teléfono no debe volver a crear. */
+  transactionTombstones?: TransactionTombstone[];
   settings: AppSettings;
 }
 
@@ -97,8 +101,8 @@ const isStringUpTo = (value: unknown, max: number): value is string =>
 
 /** Refleja `isValidTransaction` de firestore.rules; devuelve el primer campo que la nube rechazaría. */
 const transactionRuleIssue = (data: Record<string, unknown>): string | null => {
-  if (Object.keys(data).length > 24) return 'demasiados campos';
-  if (!['income', 'expense', 'transfer'].includes(data.type as string)) return 'type';
+  if (Object.keys(data).length > 32) return 'demasiados campos';
+  if (!['income', 'expense', 'transfer', 'card_payment'].includes(data.type as string)) return 'type';
   if (typeof data.amount !== 'number' || !Number.isFinite(data.amount)) return 'amount';
   if (!isStringUpTo(data.currency, 4) || data.currency.length < 3) return 'currency';
   if (!isStringUpTo(data.category, 80) || data.category.length === 0) return 'category';
@@ -126,6 +130,7 @@ const transactionRuleIssue = (data: Record<string, unknown>): string | null => {
   if ('recurringRule' in data && !['daily', 'weekly', 'monthly'].includes(data.recurringRule as string)) {
     return 'recurringRule';
   }
+  if ('updatedAt' in data && !isStringUpTo(data.updatedAt, 40)) return 'updatedAt';
   return null;
 };
 
@@ -188,7 +193,11 @@ export const loadCloudTransactions = async (uid: string): Promise<Transaction[]>
 
 const BATCH_LIMIT = 400;
 
-export const syncCloudTransactions = async (uid: string, transactions: Transaction[]): Promise<void> => {
+export const syncCloudTransactions = async (
+  uid: string,
+  transactions: Transaction[],
+  tombstones: TransactionTombstone[] = [],
+): Promise<void> => {
   if (!firebaseDb) return;
   let known = cloudTransactionCache.get(uid);
   if (!known) {
@@ -196,11 +205,17 @@ export const syncCloudTransactions = async (uid: string, transactions: Transacti
   }
 
   const local = fingerprintMap(transactions);
+  const tombstoneIds = new Set(
+    tombstones
+      .filter((item) => item && typeof item.id === 'string' && isSafeTransactionId(item.id))
+      .map((item) => item.id),
+  );
   const writes = transactions.filter((transaction) => {
     if (!transaction || !isSafeTransactionId(transaction.id)) return false;
+    if (tombstoneIds.has(transaction.id)) return false;
     return known?.get(transaction.id) !== local.get(transaction.id);
   });
-  const deletes = [...known.keys()].filter((id) => !local.has(id));
+  const deletes = [...known.keys()].filter((id) => tombstoneIds.has(id) && !local.has(id));
   const operations: Array<{ kind: 'set'; transaction: Transaction } | { kind: 'delete'; id: string }> = [
     ...writes.map((transaction) => ({ kind: 'set' as const, transaction: omitUndefined(transaction) as Transaction })),
     ...deletes.map((id) => ({ kind: 'delete' as const, id })),

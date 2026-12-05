@@ -13,9 +13,11 @@ import {
 } from '../../backend/cloudSync';
 import { firebaseAuth, firebaseDb, isFirebaseConfigured } from '../../backend/firebase';
 import { absorbLegacyPositions, sanitizeInvestmentHolding } from '../../domain/investments';
-import { InvestmentHolding, ReceivableDebt, Transaction } from '../../domain/models';
+import { InvestmentHolding, MerchantRule, ReceivableDebt, Transaction, TransactionTombstone } from '../../domain/models';
+import { sanitizeMerchantRule } from '../../domain/merchantRules';
 import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
+import { reconcileSharedLedger, sanitizeTombstone } from '../../domain/syncMerge';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
 export type CloudSyncStatus = 'unknown' | 'checking' | 'synced' | 'out-of-sync' | 'error';
@@ -100,6 +102,8 @@ const extractSnapshot = (): FinanceCloudSnapshot => {
     goals: state.goals,
     cards: state.cards,
     smsDetections: state.smsDetections,
+    merchantRules: state.merchantRules,
+    transactionTombstones: state.transactionTombstones,
     settings: state.settings,
   };
 };
@@ -148,6 +152,8 @@ const snapshotsMatch = (cloud: StoredFinanceSnapshot | null, local: FinanceCloud
       goals: sortById(snapshot.goals),
       cards: sortById(snapshot.cards),
       smsDetections: sortById(snapshot.smsDetections),
+      merchantRules: sortById(snapshot.merchantRules),
+      transactionTombstones: sortById(snapshot.transactionTombstones),
       transactionCategories: [...(snapshot.transactionCategories ?? [])].sort((a, b) => a.localeCompare(b)),
       incomeCategories: [...(snapshot.incomeCategories ?? [])].sort((a, b) => a.localeCompare(b)),
     });
@@ -189,18 +195,37 @@ const syncErrorMessage = (error: unknown): string => {
   return 'No se pudo sincronizar con la nube.';
 };
 
+const cleanRules = (rules: MerchantRule[] | undefined): MerchantRule[] =>
+  (Array.isArray(rules) ? rules : [])
+    .map((item) => sanitizeMerchantRule(item))
+    .filter((item): item is MerchantRule => item != null);
+
+const cleanTombstones = (tombstones: TransactionTombstone[] | undefined): TransactionTombstone[] =>
+  (Array.isArray(tombstones) ? tombstones : [])
+    .map((item) => sanitizeTombstone(item))
+    .filter((item): item is TransactionTombstone => item != null);
+
 const applyCloudMerge = (cloud: StoredFinanceSnapshot | null, transactions: Transaction[]) => {
   const current = useFinanceStore.getState();
-  const mergedTransactions = mergeById(transactions, current.transactions).sort(
-    (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
-  );
+  const ledger = reconcileSharedLedger({
+    localTransactions: current.transactions,
+    remoteTransactions: transactions,
+    localTombstones: current.transactionTombstones,
+    remoteTombstones: cleanTombstones(cloud?.transactionTombstones),
+    localAccounts: current.accounts,
+    remoteAccounts: Array.isArray(cloud?.accounts) ? cloud.accounts : null,
+    localRules: current.merchantRules,
+    remoteRules: cleanRules(cloud?.merchantRules),
+  });
   const mergedExpenseCategories = mergeStringLists(cloud?.transactionCategories, current.transactionCategories, [
     'Salario',
   ]);
   const mergedIncomeCategories = mergeStringLists(cloud?.incomeCategories, current.incomeCategories);
   useFinanceStore.setState({
     onboardingDone: Boolean(cloud?.onboardingDone || current.onboardingDone),
-    transactions: mergedTransactions,
+    transactions: ledger.transactions,
+    transactionTombstones: ledger.transactionTombstones,
+    merchantRules: ledger.merchantRules,
     transactionCategories: mergedExpenseCategories.length > 0 ? mergedExpenseCategories : current.transactionCategories,
     incomeCategories: mergedIncomeCategories.length > 0 ? mergedIncomeCategories : current.incomeCategories,
             categoryIcons: {
@@ -209,7 +234,7 @@ const applyCloudMerge = (cloud: StoredFinanceSnapshot | null, transactions: Tran
             },
             ...(() => {
               const portfolio = absorbLegacyPositions(
-                mergeById(cloud?.accounts, current.accounts),
+                ledger.accounts,
                 mergeById(
                   Array.isArray(cloud?.holdings)
                     ? cloud.holdings
@@ -236,7 +261,7 @@ const applyCloudMerge = (cloud: StoredFinanceSnapshot | null, transactions: Tran
             goals: mergeById(cloud?.goals, current.goals),
             cards: mergeById(cloud?.cards, current.cards),
             smsDetections: capDetections(
-              reconcileDetections(mergeById(cloud?.smsDetections, current.smsDetections), mergedTransactions),
+              reconcileDetections(mergeById(cloud?.smsDetections, current.smsDetections), ledger.transactions),
             ),
             settings: {
               ...current.settings,
@@ -256,6 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const syncPausedRef = useRef(false);
+  const silentRef = useRef(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncGenRef = useRef(0);
   const userRef = useRef<User | null>(null);
@@ -273,8 +299,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistCloud = useCallback(async (uid: string) => {
+    const record = await loadCloudRecord(uid);
+    const remoteTransactions = await loadCloudTransactions(uid);
+    cacheCloudTransactions(uid, remoteTransactions);
+    const current = useFinanceStore.getState();
+    const remoteSnapshot = record?.snapshot ?? null;
+    const ledger = reconcileSharedLedger({
+      localTransactions: current.transactions,
+      remoteTransactions: mergeById(remoteTransactions, legacyTransactions(remoteSnapshot)),
+      localTombstones: current.transactionTombstones,
+      remoteTombstones: cleanTombstones(remoteSnapshot?.transactionTombstones),
+      localAccounts: current.accounts,
+      remoteAccounts: Array.isArray(remoteSnapshot?.accounts) ? remoteSnapshot.accounts : null,
+      localRules: current.merchantRules,
+      remoteRules: cleanRules(remoteSnapshot?.merchantRules),
+    });
+    const digest = (transactions: Transaction[], tombstones: TransactionTombstone[], accounts: typeof current.accounts, rules: typeof current.merchantRules) =>
+      JSON.stringify({
+        transactions: [...transactions]
+          .map((item) => `${item.id}|${item.updatedAt ?? ''}|${item.amount}|${item.type}|${item.category}|${item.accountId ?? ''}|${item.destinationAccountId ?? ''}`)
+          .sort(),
+        tombstones: tombstones.map((item) => `${item.id}|${item.deletedAt}`).sort(),
+        accounts: [...accounts]
+          .map((item) => `${item.id}|${item.balance}|${item.updatedAt ?? ''}|${item.name}|${item.kind}`)
+          .sort(),
+        rules: rules.map((item) => `${item.merchantKey}|${item.updatedAt}|${item.category}|${item.kind}`).sort(),
+      });
+    const changed = digest(current.transactions, current.transactionTombstones, current.accounts, current.merchantRules)
+      !== digest(ledger.transactions, ledger.transactionTombstones, ledger.accounts, ledger.merchantRules);
+    if (changed) {
+      silentRef.current = true;
+      useFinanceStore.setState(ledger);
+      silentRef.current = false;
+    }
     await saveCloudSnapshot(uid, extractSnapshot());
-    await syncCloudTransactions(uid, useFinanceStore.getState().transactions);
+    await syncCloudTransactions(
+      uid,
+      useFinanceStore.getState().transactions,
+      useFinanceStore.getState().transactionTombstones,
+    );
   }, []);
 
   const checkAndSync = useCallback(async () => {
@@ -388,6 +451,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isFirebaseConfigured || !user) return;
     const unsub = useFinanceStore.subscribe(() => {
+      if (silentRef.current) return;
       syncGenRef.current += 1;
       if (syncPausedRef.current) return;
       const gen = syncGenRef.current;

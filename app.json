@@ -10,7 +10,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.michart.ExpenseApp",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "ExpenseApp usa Face ID para desbloquear tus saldos."
       }
     },
     "android": {
@@ -22,7 +23,10 @@
       "permissions": [
         "android.permission.READ_SMS",
         "android.permission.RECEIVE_SMS",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
       ],
       "package": "com.michart.ExpenseApp"
     },
@@ -44,6 +48,14 @@
           "backgroundColor": "#011230",
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain"
+        }
+      ],
+      "expo-secure-store",
+      "expo-local-authentication",
+      [
+        "expo-notifications",
+        {
+          "color": "#011230"
         }
       ]
     ]

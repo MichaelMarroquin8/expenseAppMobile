@@ -16,7 +16,7 @@ import { BudgetsScreen } from "../../features/budgets/BudgetsScreen";
 import { SmsInboxScreen } from "../../features/sms/SmsInboxScreen";
 import { SettingsScreen } from "../../features/settings/SettingsScreen";
 import { GoalsScreen } from "../../features/goals/GoalsScreen";
-import { CardsScreen } from "../../features/cards/CardsScreen";
+import { CardFormScreen, CardsScreen } from "../../features/cards/CardsScreen";
 import { CardDetailScreen } from "../../features/cards/CardDetailScreen";
 import { AccountsScreen } from "../../features/accounts/AccountsScreen";
 import { AccountDetailScreen } from "../../features/accounts/AccountDetailScreen";
@@ -24,6 +24,7 @@ import { AccountFormScreen } from "../../features/accounts/AccountFormScreen";
 import { ReceivableDebtScreen } from "../../features/accounts/ReceivableDebtScreen";
 import { InvestmentHoldingScreen } from "../../features/accounts/InvestmentHoldingScreen";
 import { CategoriesScreen } from "../../features/categories";
+import { MerchantRulesScreen } from "../../features/merchants/MerchantRulesScreen";
 import { CurrencySelectScreen } from "../../features/settings/CurrencySelectScreen";
 import { useAppTheme } from "../../core/theme/ThemeProvider";
 import { QuickAddTransactionModal } from "../../features/transactions/QuickAddTransactionModal";
@@ -33,6 +34,7 @@ type RootStackParamList = {
   Tabs: undefined;
   Goals: undefined;
   Cards: undefined;
+  CardForm: { cardId?: string; accountId?: string };
   CardDetail: { cardId: string };
   Accounts: undefined;
   AccountDetail: { accountId: string };
@@ -40,6 +42,7 @@ type RootStackParamList = {
   ReceivableDebt: { accountId: string; debtId?: string };
   InvestmentHolding: { accountId: string; holdingId?: string };
   Categories: undefined;
+  MerchantRules: undefined;
   Budgets: undefined;
   CurrencySelect: undefined;
   TransactionDetail: { transactionId: string };
@@ -252,6 +255,11 @@ export function MainNavigator() {
           options={{ title: "Tarjetas" }}
         />
         <Stack.Screen
+          name="CardForm"
+          component={CardFormScreen}
+          options={{ title: "Tarjeta", headerTitleAlign: "center" }}
+        />
+        <Stack.Screen
           name="CardDetail"
           component={CardDetailScreen}
           options={{ title: "Tarjeta", headerTitleAlign: "center" }}
@@ -291,6 +299,11 @@ export function MainNavigator() {
           name="Categories"
           component={CategoriesScreen}
           options={{ title: "Categorías" }}
+        />
+        <Stack.Screen
+          name="MerchantRules"
+          component={MerchantRulesScreen}
+          options={{ title: "Comercios" }}
         />
         <Stack.Screen
           name="Budgets"
