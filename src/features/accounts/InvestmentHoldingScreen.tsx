@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppNavigation } from '../../app/navigation/types';
 import { fetchQuote, type MarketQuote } from '../../backend/marketQuotes';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
@@ -77,7 +78,7 @@ type Draft = {
 export function InvestmentHoldingScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const route = useRoute<HoldingRoute>();
   const { accountId, holdingId } = route.params;
 

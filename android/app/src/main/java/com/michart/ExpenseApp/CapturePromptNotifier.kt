@@ -71,17 +71,31 @@ object CapturePromptNotifier {
           actionIntent(app, notificationId, ACTION_REJECT, id),
         )
         .build()
-    NotificationManagerCompat.from(app).notify(notificationId, content)
-    return true
+    return try {
+      NotificationManagerCompat.from(app).notify(notificationId, content)
+      true
+    } catch (_: SecurityException) {
+      false
+    }
   }
 
   fun dismiss(context: Context, ids: Collection<String>) {
     val app = context.applicationContext
     val manager = NotificationManagerCompat.from(app)
-    for (id in ids) {
-      val trimmed = id.trim()
-      if (trimmed.isEmpty()) continue
-      manager.cancel(notificationId(app, trimmed))
+    synchronized(lock) {
+      val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      val editor = prefs.edit()
+      for (id in ids) {
+        val trimmed = id.trim()
+        if (trimmed.isEmpty()) continue
+        val key = "nid:$trimmed"
+        val existing = prefs.getInt(key, 0)
+        if (existing != 0) {
+          manager.cancel(existing)
+          editor.remove(key)
+        }
+      }
+      editor.apply()
     }
   }
 
@@ -160,7 +174,7 @@ object CapturePromptNotifier {
     val salt = if (action == ACTION_ACCEPT) 1 else 2
     return PendingIntent.getBroadcast(
       context,
-      notificationId xor (salt shl 16),
+      notificationId * 3 + salt,
       intent,
       pendingFlags(),
     )
@@ -171,11 +185,12 @@ object CapturePromptNotifier {
 
   private fun notificationId(context: Context, detectionId: String): Int {
     synchronized(lock) {
-      val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
       val key = "nid:$detectionId"
       val existing = prefs.getInt(key, 0)
       if (existing != 0) return existing
-      val next = prefs.getInt(KEY_SEQ, 1000) + 1
+      val rawNext = prefs.getInt(KEY_SEQ, 1000) + 1
+      val next = if (rawNext >= 500_000) 1001 else rawNext
       prefs.edit().putInt(KEY_SEQ, next).putInt(key, next).apply()
       return next
     }

@@ -1,4 +1,5 @@
-import { AccountKind, FinanceAccount } from './models';
+import { BANK_SOURCE_PRESETS } from './bankSources';
+import { AccountKind, FinanceAccount, PaymentCard } from './models';
 
 /** Corrección de saldo: vive en el historial de la cuenta, no en el libro diario. */
 export const BALANCE_ADJUSTMENT_CATEGORY = 'Ajuste';
@@ -176,6 +177,73 @@ export const clampAccountBalance = (account: FinanceAccount, nextBalance: number
     return nextBalance;
   }
   return Math.max(nextBalance, 0);
+};
+
+const mentionsLabel = (haystack: string, label: string): boolean => {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(haystack);
+};
+
+/** Cuenta cuyos últimos 4 coinciden con el aviso, o que los tiene anotados en el nombre o la nota. */
+export const findAccountByLast4 = (
+  accounts: FinanceAccount[],
+  last4: string | undefined,
+): FinanceAccount | undefined => {
+  if (!last4 || !/^\d{4}$/.test(last4)) return undefined;
+  return (
+    accounts.find((account) => account.last4 === last4) ??
+    accounts.find((account) =>
+      `${account.name} ${account.provider} ${account.note ?? ''}`.includes(last4),
+    )
+  );
+};
+
+/**
+ * Una sola cuenta cuyo nombre o proveedor es ese banco.
+ * "Nu" no coincide con "Nequi". Si hay dos cuentas del mismo banco, no elige.
+ */
+export const findAccountByBank = (
+  accounts: FinanceAccount[],
+  bankId: string | undefined,
+): FinanceAccount | undefined => {
+  if (!bankId || bankId === 'wallet' || bankId === 'bank') return undefined;
+  const preset = BANK_SOURCE_PRESETS.find((item) => item.id === bankId);
+  const labels = [bankId, preset?.label ?? '']
+    .map((value) => value.trim().toLowerCase())
+    .filter((value) => value.length >= 2);
+  const matches = accounts.filter((account) => {
+    const haystack = `${account.name} ${account.provider}`;
+    return labels.some((label) => mentionsLabel(haystack, label));
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+};
+
+/**
+ * Cuenta de un aviso o de un gasto detectado.
+ * No usa la primera cuenta de la lista: una compra con tarjeta o una transferencia
+ * no debe descontarse de Nequi solo porque esa cuenta se creó primero.
+ */
+export const resolveDetectionAccountId = (input: {
+  accounts: FinanceAccount[];
+  cards: PaymentCard[];
+  explicitAccountId?: string;
+  accountLast4?: string;
+  last4?: string;
+  cardId?: string;
+  bank?: string;
+}): string | undefined => {
+  const { accounts, cards, explicitAccountId, accountLast4, last4, cardId, bank } = input;
+  if (explicitAccountId && accounts.some((account) => account.id === explicitAccountId)) {
+    return explicitAccountId;
+  }
+  if (accountLast4) return findAccountByLast4(accounts, accountLast4)?.id;
+  const linked =
+    (cardId ? cards.find((card) => card.id === cardId) : undefined) ??
+    (last4 ? cards.find((card) => card.last4 === last4) : undefined);
+  if (linked?.accountId && accounts.some((account) => account.id === linked.accountId)) {
+    return linked.accountId;
+  }
+  return findAccountByBank(accounts, bank)?.id;
 };
 
 /** Recalcula balance de inversión a partir de quantity × lastPrice. */

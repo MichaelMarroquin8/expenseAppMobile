@@ -1,81 +1,213 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { LockScreen } from './LockScreen';
-import { hasStoredPin, promptBiometric, verifyPin } from './pinStore';
+import {
+  getLockConfig,
+  getLockoutRemainingSeconds,
+  hasStoredPin,
+  promptBiometric,
+  verifyPin,
+} from './pinStore';
+
+type GatePhase = 'checking' | 'locked' | 'open';
 
 export function AppLockGate({ children }: { children: React.ReactNode }) {
-  const enabled = useFinanceStore((state) => state.settings.appLockEnabled);
-  const biometricPreferred = useFinanceStore((state) => state.settings.appLockBiometric);
-  const [phase, setPhase] = useState<'checking' | 'locked' | 'open'>(enabled ? 'checking' : 'open');
+  const storeLockEnabled = useFinanceStore((state) => state.settings.appLockEnabled);
+  const storeBiometric = useFinanceStore((state) => state.settings.appLockBiometric);
+  const updateSettings = useFinanceStore((state) => state.updateSettings);
+
+  // Siempre iniciar en 'checking' (fail-closed) hasta consultar SecureStore directamente.
+  const [phase, setPhase] = useState<GatePhase>('checking');
+  const [lockEnabled, setLockEnabled] = useState(false);
+  const [biometricAllowed, setBiometricAllowed] = useState(false);
+  const [privacyShield, setPrivacyShield] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hasPin = useRef(false);
-  const prompted = useRef(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+
+  const initialCheckDoneRef = useRef(false);
+  const lockEnabledRef = useRef(false);
+  const biometricInFlightRef = useRef(false);
+  const autoPromptedRef = useRef(false);
   const { theme } = useAppTheme();
 
   useEffect(() => {
-    if (!enabled) {
-      setPhase('open');
-      hasPin.current = false;
-      return;
-    }
     let cancelled = false;
-    setPhase('checking');
-    void hasStoredPin().then((stored) => {
-      if (cancelled) return;
-      hasPin.current = stored;
-      setPhase(stored ? 'locked' : 'open');
-    });
+    const lockIfEnabled = !initialCheckDoneRef.current;
+
+    void (async () => {
+      try {
+        const [config, storedPin, remaining] = await Promise.all([
+          getLockConfig(),
+          hasStoredPin(),
+          getLockoutRemainingSeconds(),
+        ]);
+        if (cancelled) return;
+
+        const active = storedPin && config.enabled;
+        const bio = active && config.biometric;
+        lockEnabledRef.current = active;
+        setLockEnabled(active);
+        setBiometricAllowed(bio);
+        setLockoutSeconds(remaining);
+
+        // Alinea Zustand solo como reflejo UI; la fuente de verdad es SecureStore.
+        const currentSettings = useFinanceStore.getState().settings;
+        if (currentSettings.appLockEnabled !== active || currentSettings.appLockBiometric !== bio) {
+          updateSettings({ appLockEnabled: active, appLockBiometric: bio });
+        }
+
+        initialCheckDoneRef.current = true;
+        if (!active) {
+          setError(null);
+          setPhase('open');
+        } else if (lockIfEnabled) {
+          autoPromptedRef.current = false;
+          setPhase('locked');
+        }
+      } catch {
+        if (cancelled) return;
+        initialCheckDoneRef.current = true;
+        lockEnabledRef.current = true;
+        setLockEnabled(true);
+        setPhase('locked');
+        setError('No se pudo verificar el estado de seguridad. Introduce tu PIN.');
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [storeLockEnabled, storeBiometric, updateSettings]);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (status) => {
-      if (status === 'background' && enabled && hasPin.current) {
-        prompted.current = false;
+    if (lockoutSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setLockoutSeconds((prev) => {
+        if (prev <= 1) {
+          setError(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSeconds]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (!lockEnabledRef.current) {
+        setPrivacyShield(false);
+        return;
+      }
+      if (nextState === 'inactive') {
+        if (!biometricInFlightRef.current) {
+          setPrivacyShield(true);
+        }
+        return;
+      }
+      if (nextState === 'background') {
+        setPrivacyShield(true);
+        autoPromptedRef.current = false;
         setError(null);
         setPhase('locked');
+        return;
+      }
+      if (nextState === 'active') {
+        setPrivacyShield(false);
       }
     });
     return () => subscription.remove();
-  }, [enabled]);
-
-  useEffect(() => {
-    if (phase !== 'locked' || !biometricPreferred || prompted.current) return;
-    prompted.current = true;
-    void promptBiometric().then((ok) => {
-      if (ok) setPhase('open');
-    });
-  }, [biometricPreferred, phase]);
-
-  const onComplete = useCallback((pin: string) => {
-    if (pin === 'biometric') {
-      setPhase('open');
-      setError(null);
-      return;
-    }
-    void verifyPin(pin).then((ok) => {
-      if (ok) {
-        setPhase('open');
-        setError(null);
-        return;
-      }
-      setError('PIN incorrecto');
-    });
   }, []);
 
-  if (phase === 'open') return <>{children}</>;
-  if (phase === 'checking') return <View style={{ flex: 1, backgroundColor: theme.background }} />;
+  const handleBiometricUnlock = useCallback(async () => {
+    if (biometricInFlightRef.current || !biometricAllowed || lockoutSeconds > 0) return;
+    biometricInFlightRef.current = true;
+    try {
+      const outcome = await promptBiometric();
+      if (outcome.status === 'success') {
+        setError(null);
+        setPhase('open');
+        return;
+      }
+      if (outcome.status === 'lockout' || outcome.status === 'failed' || outcome.status === 'unavailable') {
+        setError(outcome.message);
+      }
+    } finally {
+      biometricInFlightRef.current = false;
+    }
+  }, [biometricAllowed, lockoutSeconds]);
+
+  useEffect(() => {
+    if (phase !== 'locked' || !biometricAllowed || autoPromptedRef.current || lockoutSeconds > 0) {
+      return;
+    }
+    autoPromptedRef.current = true;
+    void handleBiometricUnlock();
+  }, [biometricAllowed, handleBiometricUnlock, lockoutSeconds, phase]);
+
+  const handlePinComplete = useCallback(async (pin: string) => {
+    const result = await verifyPin(pin);
+    if (result.status === 'ok') {
+      setError(null);
+      setLockoutSeconds(0);
+      setPhase('open');
+      return;
+    }
+    if (result.status === 'locked_out') {
+      setLockoutSeconds(result.retryAfterSeconds);
+      setError(`Demasiados intentos. Espera ${result.retryAfterSeconds}s.`);
+      return;
+    }
+    if (result.status === 'invalid') {
+      setError(
+        result.attemptsRemaining > 0
+          ? `PIN incorrecto (${result.attemptsRemaining} intentos restantes).`
+          : 'PIN incorrecto.',
+      );
+      return;
+    }
+    setError(result.message);
+  }, []);
+
+  if (phase === 'checking') {
+    return <View style={[styles.cover, { backgroundColor: theme.background }]} />;
+  }
+
+  if (phase === 'locked' && lockEnabled) {
+    return (
+      <LockScreen
+        title="ExpenseApp"
+        subtitle={
+          lockoutSeconds > 0
+            ? `Bloqueo temporal activo (${lockoutSeconds}s).`
+            : 'Introduce tu PIN para ver saldos y movimientos.'
+        }
+        biometric={biometricAllowed && lockoutSeconds === 0}
+        disabled={lockoutSeconds > 0}
+        error={error}
+        onBiometricPress={() => {
+          void handleBiometricUnlock();
+        }}
+        onComplete={(pin) => {
+          void handlePinComplete(pin);
+        }}
+      />
+    );
+  }
+
   return (
-    <LockScreen
-      title="ExpenseApp"
-      subtitle="Introduce tu PIN para ver saldos y movimientos."
-      biometric={biometricPreferred}
-      error={error}
-      onComplete={onComplete}
-    />
+    <View style={styles.root}>
+      {children}
+      {privacyShield ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.background }]} />
+      ) : null}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  cover: { flex: 1 },
+});

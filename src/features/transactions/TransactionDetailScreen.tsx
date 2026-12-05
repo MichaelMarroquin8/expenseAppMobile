@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppNavigation } from '../../app/navigation/types';
 import { ConfirmModal, PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatMoney, formatShortDate } from '../../core/utils/format';
@@ -31,7 +32,7 @@ const SOURCE_LABEL: Record<Transaction['source'], string> = {
 export function TransactionDetailScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const route = useRoute<DetailRoute>();
   const currency = useFinanceStore((state) => state.settings.currency);
   const transactions = useFinanceStore((state) => state.transactions);

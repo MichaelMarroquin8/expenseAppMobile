@@ -54,7 +54,7 @@ export function SwipeableRow({
     live.current = to;
     Animated.spring(translateX, {
       toValue: to,
-      useNativeDriver: false,
+      useNativeDriver: true,
       bounciness: 0,
       speed: 20,
     }).start();

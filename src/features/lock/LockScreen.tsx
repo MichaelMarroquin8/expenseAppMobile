@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
-import { promptBiometric } from './pinStore';
 
 const PIN_LENGTH = 4;
 
@@ -11,12 +10,23 @@ interface LockScreenProps {
   title: string;
   subtitle: string;
   biometric?: boolean;
+  disabled?: boolean;
   error?: string | null;
   onComplete: (pin: string) => void;
+  onBiometricPress?: () => void;
   onCancel?: () => void;
 }
 
-export function LockScreen({ title, subtitle, biometric, error, onComplete, onCancel }: LockScreenProps) {
+export function LockScreen({
+  title,
+  subtitle,
+  biometric = false,
+  disabled = false,
+  error,
+  onComplete,
+  onBiometricPress,
+  onCancel,
+}: LockScreenProps) {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const [pin, setPin] = useState('');
@@ -29,18 +39,28 @@ export function LockScreen({ title, subtitle, biometric, error, onComplete, onCa
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
-    if (pin.length < PIN_LENGTH) return;
+    if (disabled || pin.length < PIN_LENGTH) return;
     const value = pin;
     setPin('');
     onCompleteRef.current(value);
-  }, [pin]);
+  }, [disabled, pin]);
 
   const append = (digit: string) => {
+    if (disabled) return;
     setPin((current) => (current.length >= PIN_LENGTH ? current : `${current}${digit}`));
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: theme.background, paddingTop: insets.top + 24, paddingBottom: insets.bottom + 16 }]}>
+    <View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: theme.background,
+          paddingTop: insets.top + 24,
+          paddingBottom: insets.bottom + 16,
+        },
+      ]}
+    >
       <View style={styles.heading}>
         <Ionicons name="lock-closed" size={28} color={theme.primary} />
         <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
@@ -51,37 +71,63 @@ export function LockScreen({ title, subtitle, biometric, error, onComplete, onCa
               key={index}
               style={[
                 styles.dot,
-                { borderColor: theme.primary, backgroundColor: index < pin.length ? theme.primary : 'transparent' },
+                {
+                  borderColor: disabled ? theme.border : theme.primary,
+                  backgroundColor: index < pin.length ? theme.primary : 'transparent',
+                },
               ]}
             />
           ))}
         </View>
         {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
       </View>
-      <View style={styles.pad}>
+
+      <View style={[styles.pad, disabled && styles.padDisabled]}>
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'bio', '0', 'del'].map((key) => {
           if (key === 'bio') {
-            if (!biometric) return <View key={key} style={styles.key} />;
+            if (!biometric || !onBiometricPress) return <View key={key} style={styles.key} />;
             return (
-              <Pressable key={key} style={styles.key} onPress={() => void promptBiometric().then((ok) => ok && onComplete('biometric'))}>
+              <Pressable
+                key={key}
+                style={styles.key}
+                disabled={disabled}
+                onPress={onBiometricPress}
+                accessibilityRole="button"
+                accessibilityLabel="Desbloquear con biometría"
+              >
                 <Ionicons name="finger-print" size={26} color={theme.primary} />
               </Pressable>
             );
           }
           if (key === 'del') {
             return (
-              <Pressable key={key} style={styles.key} onPress={() => setPin((current) => current.slice(0, -1))}>
+              <Pressable
+                key={key}
+                style={styles.key}
+                disabled={disabled}
+                onPress={() => setPin((current) => current.slice(0, -1))}
+                accessibilityRole="button"
+                accessibilityLabel="Borrar dígito"
+              >
                 <Ionicons name="backspace-outline" size={24} color={theme.text} />
               </Pressable>
             );
           }
           return (
-            <Pressable key={key} style={styles.key} onPress={() => append(key)}>
+            <Pressable
+              key={key}
+              style={styles.key}
+              disabled={disabled}
+              onPress={() => append(key)}
+              accessibilityRole="button"
+              accessibilityLabel={`Dígito ${key}`}
+            >
               <Text style={[styles.keyText, { color: theme.text }]}>{key}</Text>
             </Pressable>
           );
         })}
       </View>
+
       {onCancel ? (
         <Pressable onPress={onCancel} style={styles.cancel}>
           <Text style={{ color: theme.textMuted, fontWeight: '700' }}>Cancelar</Text>
@@ -98,8 +144,9 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
   dots: { flexDirection: 'row', gap: 12, marginTop: 12 },
   dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
-  error: { fontSize: 13, fontWeight: '700' },
+  error: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
   pad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
+  padDisabled: { opacity: 0.45 },
   key: { width: '30%', aspectRatio: 1.4, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 28, fontWeight: '600' },
   cancel: { alignItems: 'center', paddingVertical: 12 },

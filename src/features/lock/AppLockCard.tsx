@@ -4,60 +4,157 @@ import { PremiumCard } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { LockScreen } from './LockScreen';
-import { biometricAvailability, clearPin, hasStoredPin, savePin } from './pinStore';
+import {
+  biometricAvailability,
+  clearPin,
+  hasStoredPin,
+  savePin,
+  setLockConfig,
+  verifyPin,
+} from './pinStore';
+
+type SetupStep = 'verify-disable' | 'verify-change' | 'create' | 'confirm' | null;
 
 export function AppLockCard() {
   const { theme } = useAppTheme();
   const enabled = useFinanceStore((state) => state.settings.appLockEnabled);
   const biometric = useFinanceStore((state) => state.settings.appLockBiometric);
   const updateSettings = useFinanceStore((state) => state.updateSettings);
+
   const [canUseBiometric, setCanUseBiometric] = useState(false);
-  const [setup, setSetup] = useState<'create' | 'confirm' | null>(null);
+  const [step, setStep] = useState<SetupStep>(null);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void biometricAvailability().then(setCanUseBiometric);
+    let active = true;
+    void biometricAvailability().then((available) => {
+      if (active) setCanUseBiometric(available);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const finish = (pin: string) => {
-    void savePin(pin).then(() => {
-      updateSettings({ appLockEnabled: true, appLockBiometric: canUseBiometric });
-      setSetup(null);
-      setDraft('');
-      setError(null);
-    });
+  const resetModal = () => {
+    setStep(null);
+    setDraft('');
+    setError(null);
   };
 
-  const onComplete = (pin: string) => {
-    if (pin === 'biometric') return;
-    if (setup === 'create') {
-      setDraft(pin);
+  const handleSaveNewPin = async (pin: string) => {
+    try {
+      const nextBiometric = enabled ? biometric && canUseBiometric : canUseBiometric;
+      await savePin(pin);
+      await setLockConfig({ enabled: true, biometric: nextBiometric });
+      updateSettings({ appLockEnabled: true, appLockBiometric: nextBiometric });
+      resetModal();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'No se pudo guardar el PIN en el almacén seguro.';
+      Alert.alert('Error de seguridad', message);
+    }
+  };
+
+  const handleComplete = async (pin: string) => {
+    if (step === 'verify-disable' || step === 'verify-change') {
+      const result = await verifyPin(pin);
+      if (result.status !== 'ok') {
+        setError(
+          result.status === 'locked_out'
+            ? `Espera ${result.retryAfterSeconds}s para intentar de nuevo.`
+            : result.status === 'error'
+              ? result.message
+              : 'PIN actual incorrecto.',
+        );
+        return;
+      }
+      if (step === 'verify-disable') {
+        try {
+          await clearPin();
+          updateSettings({ appLockEnabled: false, appLockBiometric: false });
+          resetModal();
+        } catch {
+          Alert.alert('Error', 'No se pudo desactivar el bloqueo.');
+        }
+        return;
+      }
+      setDraft('');
       setError(null);
-      setSetup('confirm');
+      setStep('create');
       return;
     }
+
+    if (step === 'create') {
+      setDraft(pin);
+      setError(null);
+      setStep('confirm');
+      return;
+    }
+
     if (pin !== draft) {
       setDraft('');
       setError('No coincide. Elige el PIN de nuevo.');
-      setSetup('create');
+      setStep('create');
       return;
     }
-    finish(pin);
+
+    await handleSaveNewPin(pin);
   };
 
-  const disable = () => {
-    Alert.alert('Quitar bloqueo', 'La app volverá a abrir sin pedir PIN.', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Quitar',
-        style: 'destructive',
-        onPress: () => {
-          void clearPin().then(() => updateSettings({ appLockEnabled: false, appLockBiometric: false }));
-        },
-      },
-    ]);
+  const handleToggleLock = async (value: boolean) => {
+    if (!value) {
+      setError(null);
+      setStep('verify-disable');
+      return;
+    }
+    try {
+      const stored = await hasStoredPin();
+      if (stored) {
+        await setLockConfig({ enabled: true, biometric: canUseBiometric });
+        updateSettings({ appLockEnabled: true, appLockBiometric: canUseBiometric });
+      } else {
+        setDraft('');
+        setError(null);
+        setStep('create');
+      }
+    } catch {
+      Alert.alert('Error de seguridad', 'No fue posible activar el bloqueo seguro.');
+    }
   };
+
+  const handleToggleBiometric = async (value: boolean) => {
+    try {
+      await setLockConfig({ enabled, biometric: value });
+      updateSettings({ appLockBiometric: value });
+    } catch {
+      Alert.alert('Error de seguridad', 'No se pudo actualizar la preferencia biométrica.');
+    }
+  };
+
+  const modalCopy = (() => {
+    switch (step) {
+      case 'verify-disable':
+        return {
+          title: 'Confirma tu PIN',
+          subtitle: 'Introduce tu PIN actual para desactivar el bloqueo.',
+        };
+      case 'verify-change':
+        return {
+          title: 'PIN actual',
+          subtitle: 'Verifica tu PIN actual antes de definir uno nuevo.',
+        };
+      case 'confirm':
+        return {
+          title: 'Confirma el PIN',
+          subtitle: 'Vuelve a escribir los mismos cuatro dígitos.',
+        };
+      default:
+        return {
+          title: 'Elige un PIN',
+          subtitle: 'Cuatro dígitos que se guardan cifrados en este dispositivo.',
+        };
+    }
+  })();
 
   return (
     <>
@@ -66,23 +163,17 @@ export function AppLockCard() {
           <View style={styles.text}>
             <Text style={[styles.title, { color: theme.text }]}>Bloqueo al abrir</Text>
             <Text style={[styles.note, { color: theme.textMuted }]}>
-              PIN de 4 dígitos al volver del fondo. El PIN se queda en este teléfono.
+              PIN de 4 dígitos al volver del fondo. Se guarda cifrado en este teléfono.
             </Text>
           </View>
           <Switch
             value={enabled}
             onValueChange={(value) => {
-              if (!value) {
-                disable();
-                return;
-              }
-              void hasStoredPin().then((stored) => {
-                if (stored) updateSettings({ appLockEnabled: true });
-                else setSetup('create');
-              });
+              void handleToggleLock(value);
             }}
           />
         </View>
+
         {enabled && canUseBiometric ? (
           <>
             <View style={[styles.divider, { backgroundColor: theme.border }]} />
@@ -93,11 +184,14 @@ export function AppLockCard() {
               </View>
               <Switch
                 value={biometric}
-                onValueChange={(value) => updateSettings({ appLockBiometric: value })}
+                onValueChange={(value) => {
+                  void handleToggleBiometric(value);
+                }}
               />
             </View>
           </>
         ) : null}
+
         {enabled ? (
           <>
             <View style={[styles.divider, { backgroundColor: theme.border }]} />
@@ -105,7 +199,7 @@ export function AppLockCard() {
               onPress={() => {
                 setDraft('');
                 setError(null);
-                setSetup('create');
+                setStep('verify-change');
               }}
               style={styles.change}
             >
@@ -114,22 +208,17 @@ export function AppLockCard() {
           </>
         ) : null}
       </PremiumCard>
-      {setup ? (
-        <Modal visible animationType="slide" onRequestClose={() => setSetup(null)}>
+
+      {step ? (
+        <Modal visible animationType="slide" onRequestClose={resetModal}>
           <LockScreen
-            title={setup === 'create' ? 'Elige un PIN' : 'Confirma el PIN'}
-            subtitle={
-              setup === 'create'
-                ? 'Cuatro dígitos. Los vas a usar al abrir la app.'
-                : 'Vuelve a escribir los mismos cuatro dígitos.'
-            }
+            title={modalCopy.title}
+            subtitle={modalCopy.subtitle}
             error={error}
-            onComplete={onComplete}
-            onCancel={() => {
-              setSetup(null);
-              setDraft('');
-              setError(null);
+            onComplete={(pin) => {
+              void handleComplete(pin);
             }}
+            onCancel={resetModal}
           />
         </Modal>
       ) : null}

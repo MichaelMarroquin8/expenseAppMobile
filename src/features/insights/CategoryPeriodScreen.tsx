@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppNavigation } from '../../app/navigation/types';
 import { PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatMoney, formatShortDate, monthKeyFromIso } from '../../core/utils/format';
@@ -52,7 +53,7 @@ const formatMonthTick = (year: number, monthIndex: number): string =>
 export function CategoryPeriodScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const { category, kind, periodMode, periodId, color } = useRoute<CategoryPeriodRoute>().params;
 
   const transactions = useFinanceStore((state) => state.transactions);

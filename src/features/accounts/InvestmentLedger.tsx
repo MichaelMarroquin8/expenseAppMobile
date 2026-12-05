@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAppNavigation } from '../../app/navigation/types';
 import { fetchQuotes } from '../../backend/marketQuotes';
 import { PremiumCard, SectionTitle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
@@ -12,7 +12,7 @@ import { useFinanceStore } from '../../store/useFinanceStore';
 
 export function InvestmentLedger({ account }: { account: FinanceAccount }) {
   const { theme } = useAppTheme();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const holdings = useFinanceStore((state) => state.holdings);
   const applyMarketQuotes = useFinanceStore((state) => state.applyMarketQuotes);
   const [refreshing, setRefreshing] = useState(false);

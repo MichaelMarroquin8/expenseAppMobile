@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { Field, PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
@@ -87,7 +88,7 @@ const signedDelta = (tx: Transaction, account: FinanceAccount): number => {
 export function AccountDetailScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const route = useRoute<DetailRoute>();
   const accounts = useFinanceStore((state) => state.accounts);
   const cards = useFinanceStore((state) => state.cards);

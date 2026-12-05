@@ -26,6 +26,7 @@ import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { findCurrency } from '../../core/constants/currencies';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import {
+  amountToRaw,
   formatAmountInput,
   formatMoney,
   getCurrencyFractionDigits,
@@ -168,6 +169,7 @@ export function QuickAddTransactionModal({
   const updateTransaction = useFinanceStore((state) => state.updateTransaction);
   const ignoreNextCategoryPress = useRef(false);
   const lastSuggestedKey = useRef('');
+  const appliedDraft = useRef('');
 
   const [step, setStep] = useState<'category' | 'amount'>('category');
   const [categoryPicked, setCategoryPicked] = useState(false);
@@ -193,12 +195,26 @@ export function QuickAddTransactionModal({
   const [rates, setRates] = useState<Record<string, number> | null>(null);
   const keypadAnim = useRef(new Animated.Value(1)).current;
 
+  const draftKey = open
+    ? [
+        editingTransaction?.id ?? 'new',
+        initialType,
+        presetAccountId ?? '',
+        presetDestinationAccountId ?? '',
+        presetAmount ?? '',
+        defaultCurrency,
+      ].join('|')
+    : '';
+
   useEffect(() => {
     if (!open) {
+      appliedDraft.current = '';
       setAccountSheetOpen(false);
       lastSuggestedKey.current = '';
       return;
     }
+    if (appliedDraft.current === draftKey) return;
+    appliedDraft.current = draftKey;
     if (editingTransaction) {
       const txDate = new Date(editingTransaction.occurredAt);
       const validDate = Number.isNaN(txDate.getTime()) ? new Date() : txDate;
@@ -206,14 +222,15 @@ export function QuickAddTransactionModal({
       const entryAmount = editingTransaction.originalAmount ?? editingTransaction.amount;
       setType(editingTransaction.type);
       setEntryCurrency(entry);
-      setAmountRaw(parseAmountInput(String(entryAmount), entry));
+      setAmountRaw(amountToRaw(entryAmount, entry));
       setMerchant(editingTransaction.merchant);
       setNewCategory('');
       setCategory(editingTransaction.category);
+      const editRole = sourceRoleFor(editingTransaction.type);
+      const editEligible = accounts.filter((account) => accountSupportsMovement(account.kind, editRole));
       setAccountId(
         editingTransaction.accountId ??
-          accounts.find((account) => accountSupportsMovement(account.kind, sourceRoleFor(editingTransaction.type)))
-            ?.id,
+          (editEligible.length === 1 ? editEligible[0].id : undefined),
       );
       setDestinationAccountId(
         editingTransaction.destinationAccountId ??
@@ -238,12 +255,12 @@ export function QuickAddTransactionModal({
 
     const startType = initialType;
     const role = sourceRoleFor(startType);
+    const eligibleSources = accounts.filter((account) => accountSupportsMovement(account.kind, role));
     const presetSource =
-      presetAccountId && accounts.some((account) => account.id === presetAccountId && accountSupportsMovement(account.kind, role))
+      presetAccountId && eligibleSources.some((account) => account.id === presetAccountId)
         ? presetAccountId
         : undefined;
-    const initialSourceId =
-      presetSource ?? accounts.find((account) => accountSupportsMovement(account.kind, role))?.id;
+    const initialSourceId = presetSource ?? (eligibleSources.length === 1 ? eligibleSources[0].id : undefined);
     const presetDestination =
       presetDestinationAccountId &&
       presetDestinationAccountId !== initialSourceId &&
@@ -257,9 +274,7 @@ export function QuickAddTransactionModal({
     const paired = isPairedMovement(startType);
     setType(startType);
     setAmountRaw(
-      typeof presetAmount === 'number' && presetAmount > 0
-        ? parseAmountInput(String(presetAmount), defaultCurrency)
-        : '',
+      typeof presetAmount === 'number' && presetAmount > 0 ? amountToRaw(presetAmount, defaultCurrency) : '',
     );
     setMerchant('');
     setNewCategory('');
@@ -277,7 +292,7 @@ export function QuickAddTransactionModal({
     setStep(paired ? 'amount' : 'category');
     setCategoryPicked(paired);
     setDeleteArmed(false);
-  }, [open, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId, presetAmount]);
+  }, [open, draftKey, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId, presetAmount]);
 
   useEffect(() => {
     if (!open || entryCurrency === defaultCurrency) {
@@ -369,7 +384,15 @@ export function QuickAddTransactionModal({
       return;
     }
     const presetOk = !!presetAccountId && sourceAccounts.some((account) => account.id === presetAccountId);
-    setAccountId(presetOk ? presetAccountId : sourceAccounts[0]?.id);
+    if (presetOk) {
+      if (accountId !== presetAccountId) setAccountId(presetAccountId);
+      return;
+    }
+    if (!editingTransaction && sourceAccounts.length === 1) {
+      if (accountId !== sourceAccounts[0].id) setAccountId(sourceAccounts[0].id);
+      return;
+    }
+    if (accountId && accountId !== savedId) setAccountId(undefined);
   }, [accountId, editingTransaction, open, presetAccountId, sourceAccounts, type]);
 
   useEffect(() => {
@@ -418,15 +441,10 @@ export function QuickAddTransactionModal({
   );
 
   useEffect(() => {
-    if (!open || type !== 'expense') return;
-    if (cardId && accountCards.some((card) => card.id === cardId)) return;
-    const savedId = editingTransaction?.cardId;
-    if (savedId && accountCards.some((card) => card.id === savedId)) {
-      setCardId(savedId);
-      return;
-    }
-    setCardId(accountCards[0]?.id);
-  }, [accountCards, cardId, editingTransaction, open, type]);
+    if (!open || type !== 'expense' || !cardId) return;
+    if (accountCards.some((card) => card.id === cardId)) return;
+    setCardId(undefined);
+  }, [accountCards, cardId, open, type]);
 
   const activeCategories = type === 'income' ? incomeCategories : expenseCategories;
   const sortedCategories = useMemo(
@@ -466,7 +484,7 @@ export function QuickAddTransactionModal({
   };
 
   const submit = () => {
-    const entryAmount = Number(amountRaw);
+    const entryAmount = Number(parseAmountInput(amountRaw, entryCurrency));
     const paymentCardId =
     type === 'card_payment'
       ? cards.find((card) => card.accountId === destinationAccountId && card.cardType === 'credit')?.id
@@ -486,6 +504,12 @@ export function QuickAddTransactionModal({
     if (isPairedMovement(type) && !sourceAccounts.some((account) => account.id === accountId)) return;
     if (isPairedMovement(type) && !destinationAccounts.some((account) => account.id === destinationAccountId)) return;
     if (!isPairedMovement(type) && sourceAccounts.length > 0 && !sourceAccounts.some((account) => account.id === accountId)) {
+      Alert.alert(
+        'Elige la cuenta',
+        type === 'expense'
+          ? 'Indica de qué cuenta salió este gasto. Una compra con tarjeta o una transferencia no se asigna sola.'
+          : 'Indica a qué cuenta entra este ingreso.',
+      );
       return;
     }
     const persisted = resolvePersistedAmount(entryAmount);
@@ -712,7 +736,6 @@ export function QuickAddTransactionModal({
 
   const categoryPrompt = type === 'income' ? '¿Qué tipo de ingreso es?' : '¿En qué lo gastaste?';
   const transferReady = isPairedMovement(type) && !!accountId && !!destinationAccountId && !transferSlot;
-  const showAmountEntry = !isPairedMovement(type) || transferReady;
   const transferPickerAccounts = (transferSlot === 'source' ? sourceAccounts : destinationAccounts).filter(
     (account) => account.id !== (transferSlot === 'source' ? destinationAccountId : accountId),
   );
@@ -825,7 +848,7 @@ export function QuickAddTransactionModal({
               {account.name}
             </Text>
             <Text style={[styles.transferBalance, { color: theme.textMuted }]} numberOfLines={1}>
-              {accountMoneyLabel(account, holdings)}
+              {`Saldo ${accountMoneyLabel(account, holdings)}`}
             </Text>
           </>
         ) : (
@@ -884,11 +907,7 @@ export function QuickAddTransactionModal({
         <View
           style={[
             styles.modalCard,
-            step === 'category'
-              ? styles.modalCardCategory
-              : showAmountEntry
-                ? styles.modalCardAmount
-                : styles.modalCardTransferPick,
+            step === 'category' ? styles.modalCardCategory : styles.modalCardAmount,
             { backgroundColor: theme.surface, borderColor: theme.border },
           ]}
         >
@@ -1018,22 +1037,6 @@ export function QuickAddTransactionModal({
               contentContainerStyle={styles.scrollContent}
             >
               {typeSegment}
-              {isPairedMovement(type) ? (
-                <View style={styles.transferPair}>
-                  {renderTransferSlot('source')}
-                  <Ionicons name="arrow-forward" size={18} color={theme.textMuted} />
-                  {renderTransferSlot('destination')}
-                </View>
-              ) : null}
-              {isPairedMovement(type) && !transferSlot && !transferReady ? (
-                <Text style={[styles.stepHint, { color: theme.textMuted }]}>
-                  {type === 'card_payment'
-                    ? 'Elige de dónde sale la plata y la tarjeta. La deuda baja en el mismo paso.'
-                    : 'Toca un cuadro para elegir de dónde sale y a dónde va.'}
-                </Text>
-              ) : null}
-              {showAmountEntry ? (
-              <>
               <View style={styles.heroRow}>
                 {!isPairedMovement(type) ? (
                   <Pressable
@@ -1105,6 +1108,20 @@ export function QuickAddTransactionModal({
                   ) : null}
                 </View>
               </View>
+              {isPairedMovement(type) ? (
+                <View style={styles.transferPair}>
+                  {renderTransferSlot('source')}
+                  <Ionicons name="arrow-forward" size={18} color={theme.textMuted} />
+                  {renderTransferSlot('destination')}
+                </View>
+              ) : null}
+              {isPairedMovement(type) && !transferSlot && !transferReady ? (
+                <Text style={[styles.stepHint, { color: theme.textMuted }]}>
+                  {type === 'card_payment'
+                    ? 'Elige de dónde sale la plata y la tarjeta. El monto de arriba es el que se paga.'
+                    : 'Toca un cuadro para elegir de dónde sale y a dónde va. El monto de arriba no cambia.'}
+                </Text>
+              ) : null}
               <Field
                 value={merchant}
                 onChangeText={setMerchant}
@@ -1172,6 +1189,13 @@ export function QuickAddTransactionModal({
                   <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </Pressable>
               )}
+              {sourceAccounts.length > 1 && !selectedSource ? (
+                <Text style={[styles.bannerHint, { color: theme.textMuted, marginBottom: 8 }]}>
+                  {type === 'expense'
+                    ? 'Elige la cuenta de donde salió la plata.'
+                    : 'Elige la cuenta que recibe este ingreso.'}
+                </Text>
+              ) : null}
               </>
               ) : null}
 
@@ -1179,7 +1203,7 @@ export function QuickAddTransactionModal({
                 <>
                   <Text style={[styles.blockTitle, { color: theme.text }]}>Tarjeta</Text>
                   <Text style={[styles.bannerHint, { color: theme.textMuted, marginBottom: 6 }]}>
-                    La compra queda en esta tarjeta. El saldo se mueve en la cuenta elegida.
+                    Tócala si pagaste con esa tarjeta. Si fue transferencia, déjala sin elegir.
                   </Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
                     {accountCards.map((card) => (
@@ -1190,7 +1214,7 @@ export function QuickAddTransactionModal({
                           { borderColor: theme.border },
                           cardId === card.id && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
                         ]}
-                        onPress={() => setCardId(card.id)}
+                        onPress={() => setCardId((current) => (current === card.id ? undefined : card.id))}
                       >
                         <Text style={[styles.chipLabel, { color: theme.text }]}>
                           {card.alias} · {card.last4}
@@ -1253,8 +1277,6 @@ export function QuickAddTransactionModal({
                   <Text style={[styles.dateInput, { color: theme.text }]}>{formatDateLabel(selectedDate)}</Text>
                 </Pressable>
               </View>
-              </>
-              ) : null}
               <Text style={[styles.blockTitle, { color: theme.text, marginTop: 12 }]}>Repetición</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
                 {(
@@ -1289,7 +1311,7 @@ export function QuickAddTransactionModal({
             </KeyboardSafeScroll>
           )}
 
-          {step === 'amount' && showAmountEntry ? (
+          {step === 'amount' ? (
           <Animated.View
             pointerEvents={keyboardVisible ? 'none' : 'auto'}
             style={[
@@ -1342,7 +1364,12 @@ export function QuickAddTransactionModal({
           selectedCurrency={entryCurrency}
           onSelect={(code) => {
             setEntryCurrency(code);
-            setAmountRaw((prev) => parseAmountInput(prev, code));
+            setAmountRaw((prev) => {
+              if (!prev || prev === '.') return '';
+              const value = Number(prev);
+              if (!Number.isFinite(value)) return '';
+              return amountToRaw(value, code);
+            });
           }}
         />
 
@@ -1777,10 +1804,6 @@ const styles = StyleSheet.create({
   },
   modalCardAmount: {
     height: '92%',
-    flexShrink: 1,
-  },
-  modalCardTransferPick: {
-    height: '72%',
     flexShrink: 1,
   },
   stepScroll: {

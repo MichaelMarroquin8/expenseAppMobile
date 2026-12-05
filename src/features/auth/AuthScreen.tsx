@@ -51,6 +51,14 @@ export function AuthForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const facebookAppId = process.env.EXPO_PUBLIC_FACEBOOK_APP_ID?.trim() ?? '';
+  const hasGoogleConfig = Boolean(
+    process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
+      process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
+      process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+  );
+  const hasFacebookConfig = Boolean(facebookAppId);
+
   const [googleRequest, googleResponse, promptGoogle] = Google.useAuthRequest({
     iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
     androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID,
@@ -58,7 +66,7 @@ export function AuthForm() {
   });
 
   const [facebookRequest, facebookResponse, promptFacebook] = Facebook.useAuthRequest({
-    clientId: process.env.EXPO_PUBLIC_FACEBOOK_APP_ID ?? '',
+    clientId: facebookAppId || 'unconfigured',
   });
 
   useEffect(() => {
@@ -98,7 +106,12 @@ export function AuthForm() {
         idToken: result.identityToken,
       });
       await signInWithCredential(firebaseAuth, credential);
-    } catch {
+    } catch (appleError) {
+      const code =
+        appleError && typeof appleError === 'object' && 'code' in appleError
+          ? String((appleError as { code: unknown }).code)
+          : '';
+      if (code === 'ERR_REQUEST_CANCELED') return;
       setError('No se pudo iniciar con Apple.');
     }
   };
@@ -232,21 +245,42 @@ export function AuthForm() {
 
         <View style={styles.socialRow}>
           <Pressable
-            disabled={!googleRequest}
-            style={[styles.socialButton, { borderColor: theme.border }]}
-            onPress={() => promptGoogle()}
+            disabled={busy || !hasGoogleConfig || !googleRequest}
+            style={[
+              styles.socialButton,
+              { borderColor: theme.border },
+              (!hasGoogleConfig || !googleRequest) && styles.buttonBusy,
+            ]}
+            onPress={() => {
+              setError(null);
+              promptGoogle().catch(() => setError('No se pudo iniciar con Google.'));
+            }}
           >
             <Text style={[styles.socialText, { color: theme.text }]}>Google</Text>
           </Pressable>
           <Pressable
-            disabled={!facebookRequest}
-            style={[styles.socialButton, { borderColor: theme.border }]}
-            onPress={() => promptFacebook()}
+            disabled={busy || !hasFacebookConfig || !facebookRequest}
+            style={[
+              styles.socialButton,
+              { borderColor: theme.border },
+              (!hasFacebookConfig || !facebookRequest) && styles.buttonBusy,
+            ]}
+            onPress={() => {
+              setError(null);
+              promptFacebook().catch(() => setError('No se pudo iniciar con Facebook.'));
+            }}
           >
             <Text style={[styles.socialText, { color: theme.text }]}>Facebook</Text>
           </Pressable>
           {Platform.OS === 'ios' ? (
-            <Pressable style={[styles.socialButton, { borderColor: theme.border }]} onPress={signInApple}>
+            <Pressable
+              disabled={busy}
+              style={[styles.socialButton, { borderColor: theme.border }]}
+              onPress={() => {
+                setError(null);
+                void signInApple();
+              }}
+            >
               <Text style={[styles.socialText, { color: theme.text }]}>Apple</Text>
             </Pressable>
           ) : null}

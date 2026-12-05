@@ -126,11 +126,13 @@ class BridgeSyncWorker(
               .put("address", address)
               .put("body", body)
               .put("date", date)
-          BankSmsReceiver.appendSms(context, entry)
-          BancolombiaSmsBridgeModule.emitSmsCaptured(entry)
-          BridgeDiagnostics.markSmsCaptured(context, date)
+          val added = BankSmsReceiver.appendSms(context, entry)
+          if (added) {
+            BancolombiaSmsBridgeModule.emitSmsCaptured(entry)
+            BridgeDiagnostics.markSmsCaptured(context, date)
+            imported += 1
+          }
           if (date > newest) newest = date
-          imported += 1
           n += 1
         }
       }

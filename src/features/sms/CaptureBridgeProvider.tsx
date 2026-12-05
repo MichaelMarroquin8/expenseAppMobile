@@ -7,7 +7,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, type AppStateStatus } from "react-native";
+import { useShallow } from "zustand/react/shallow";
 import { useFinanceStore } from "../../store/useFinanceStore";
 import {
   fetchRecentWalletNotifications,
@@ -71,14 +72,27 @@ interface CaptureBridgeValue {
 const CaptureBridgeContext = createContext<CaptureBridgeValue | null>(null);
 
 export function CaptureBridgeProvider({ children }: { children: React.ReactNode }) {
-  const bankSmsShortCodes = useFinanceStore((state) => state.settings.bankSmsShortCodes);
-  const notificationPackages = useFinanceStore((state) => state.settings.notificationPackages);
-  const bridgeDebugEnabled = useFinanceStore((state) => state.settings.bridgeDebugEnabled);
-  const backgroundSyncEnabled = useFinanceStore((state) => state.settings.backgroundSyncEnabled);
-  const processSmsBatch = useFinanceStore((state) => state.processSmsBatch);
-  const processNotificationBatch = useFinanceStore((state) => state.processNotificationBatch);
-  const currency = useFinanceStore((state) => state.settings.currency);
-  const smsDetections = useFinanceStore((state) => state.smsDetections);
+  const {
+    bankSmsShortCodes,
+    notificationPackages,
+    bridgeDebugEnabled,
+    backgroundSyncEnabled,
+    currency,
+    smsDetections,
+    processSmsBatch,
+    processNotificationBatch,
+  } = useFinanceStore(
+    useShallow((state) => ({
+      bankSmsShortCodes: state.settings.bankSmsShortCodes,
+      notificationPackages: state.settings.notificationPackages,
+      bridgeDebugEnabled: state.settings.bridgeDebugEnabled,
+      backgroundSyncEnabled: state.settings.backgroundSyncEnabled,
+      currency: state.settings.currency,
+      smsDetections: state.smsDetections,
+      processSmsBatch: state.processSmsBatch,
+      processNotificationBatch: state.processNotificationBatch,
+    })),
+  );
 
   const [walletAccess, setWalletAccess] = useState(false);
   const [walletListening, setWalletListening] = useState(false);
@@ -94,6 +108,9 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
 
   const smsSinceRef = useRef<number | undefined>(undefined);
   const walletSinceRef = useRef<number | undefined>(undefined);
+  const walletSyncInFlightRef = useRef(false);
+  const smsSyncInFlightRef = useRef(false);
+  const lastAppStateRef = useRef<AppStateStatus>(AppState.currentState);
   const promptBaselineRef = useRef<Set<string> | null>(null);
   const promptedIdsRef = useRef<Set<string>>(new Set());
   const promptingIdsRef = useRef<Set<string>>(new Set());
@@ -119,23 +136,32 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       setWalletAccess(false);
       setNotifStatus(null);
     } else {
-      const [enabled, status] = await Promise.all([
-        isNotificationAccessEnabled(),
-        fetchNotificationBridgeStatus(),
-      ]);
-      setWalletAccess(enabled);
-      setNotifStatus(status);
+      try {
+        const [enabled, status] = await Promise.all([
+          isNotificationAccessEnabled(),
+          fetchNotificationBridgeStatus(),
+        ]);
+        setWalletAccess(enabled);
+        setNotifStatus(status);
+      } catch {
+        setWalletError("No se pudo comprobar el estado del servicio de notificaciones.");
+      }
     }
 
     if (!smsAvailable) {
       setSmsStatus(null);
       return;
     }
-    setSmsStatus(await fetchSmsBridgeStatus());
+    try {
+      setSmsStatus(await fetchSmsBridgeStatus());
+    } catch {
+      setSmsStatus(null);
+    }
   }, [notifAvailable, smsAvailable]);
 
   const runWalletSync = useCallback(async () => {
-    if (!notifAvailable) return;
+    if (!notifAvailable || walletSyncInFlightRef.current) return;
+    walletSyncInFlightRef.current = true;
     setWalletSyncing(true);
     setWalletError(null);
     try {
@@ -146,7 +172,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       if (batch.length > 0) {
         processNotificationBatch(batch);
         const ids = batch.map((item) => item.id).filter((id): id is string => Boolean(id));
-        await markNotificationsConsumed(ids);
+        await markNotificationsConsumed(ids).catch(() => undefined);
         const newest = batch.reduce((max, item) => {
           const ts = item.postedAt ?? 0;
           return ts > max ? ts : max;
@@ -157,12 +183,14 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
     } catch {
       setWalletError("No se pudieron leer las notificaciones. Revisa el permiso.");
     } finally {
+      walletSyncInFlightRef.current = false;
       setWalletSyncing(false);
     }
   }, [notifAvailable, processNotificationBatch]);
 
   const runSmsSync = useCallback(async () => {
-    if (!smsAvailable) return;
+    if (!smsAvailable || smsSyncInFlightRef.current) return;
+    smsSyncInFlightRef.current = true;
     setSmsSyncing(true);
     setSmsError(null);
     try {
@@ -174,7 +202,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       if (batch.length > 0) {
         processSmsBatch(batch);
         const ids = batch.map((item) => item.id).filter((id): id is string => Boolean(id));
-        await markSmsConsumed(ids);
+        await markSmsConsumed(ids).catch(() => undefined);
         const newest = batch.reduce((max, item) => {
           const ts = item.receivedAt ?? 0;
           return ts > max ? ts : max;
@@ -185,6 +213,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
     } catch {
       setSmsError("No fue posible leer los SMS. Revisa el permiso.");
     } finally {
+      smsSyncInFlightRef.current = false;
       setSmsSyncing(false);
     }
   }, [smsAvailable, processSmsBatch, bankSmsShortCodes]);
@@ -195,16 +224,20 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       setWalletError("Hace falta un build Android con el módulo de notificaciones.");
       return;
     }
-    const enabled = await isNotificationAccessEnabled();
-    if (!enabled) {
-      setWalletError("Activa ExpenseApp en el acceso a notificaciones y vuelve a la app.");
-      await openNotificationAccessSettings();
-      return;
+    try {
+      const enabled = await isNotificationAccessEnabled();
+      if (!enabled) {
+        setWalletError("Activa ExpenseApp en el acceso a notificaciones y vuelve a la app.");
+        await openNotificationAccessSettings();
+        return;
+      }
+      setWalletAccess(true);
+      setWalletListening(true);
+      requestCapturePromptPermission().catch(() => undefined);
+      await runWalletSync();
+    } catch {
+      setWalletError("No se pudo abrir la configuración de notificaciones.");
     }
-    setWalletAccess(true);
-    setWalletListening(true);
-    void requestCapturePromptPermission();
-    await runWalletSync();
   }, [notifAvailable, runWalletSync]);
 
   const enableSmsAuto = useCallback(async () => {
@@ -213,15 +246,28 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       setSmsError("Hace falta un build Android con el módulo de SMS.");
       return;
     }
-    const granted = await requestAndroidSmsPermissions();
-    if (!granted) {
-      setSmsError("Permiso de SMS denegado.");
-      return;
+    try {
+      const granted = await requestAndroidSmsPermissions();
+      if (!granted) {
+        setSmsError("Permiso de SMS denegado.");
+        return;
+      }
+      setSmsEnabled(true);
+      requestCapturePromptPermission().catch(() => undefined);
+      await runSmsSync();
+    } catch {
+      setSmsError("No se pudieron solicitar los permisos de SMS.");
     }
-    setSmsEnabled(true);
-    void requestCapturePromptPermission();
-    await runSmsSync();
   }, [smsAvailable, runSmsSync]);
+
+  const applyPromptAction = useCallback((action: CapturePromptAction) => {
+    const state = useFinanceStore.getState();
+    const detection = state.smsDetections.find((item) => item.id === action.id);
+    if (!detection || detection.status !== "pending" || detection.duplicate) return;
+    if (!detection.amount || detection.amount <= 0) return;
+    if (action.action === "accept") state.acceptSms(detection.id);
+    else state.discardSms(detection.id);
+  }, []);
 
   const resumeGrantedCapture = useCallback(async () => {
     try {
@@ -231,7 +277,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
         syncNativeSmsShortCodes(settings.bankSmsShortCodes),
       ]);
     } catch {
-      // Si el puente nativo no responde, igual se intenta leer con la lista anterior.
+      // Si el puente nativo no responde, se continúa con la lista persistida.
     }
 
     let captureOn = false;
@@ -276,9 +322,11 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
       !promptPermissionAskedRef.current
     ) {
       promptPermissionAskedRef.current = true;
-      void requestCapturePromptPermission().finally(() => {
-        setPromptTick((tick) => tick + 1);
-      });
+      requestCapturePromptPermission()
+        .catch(() => false)
+        .finally(() => {
+          setPromptTick((tick) => tick + 1);
+        });
     }
 
     await refreshStatus();
@@ -289,37 +337,61 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (!settingsReady) return;
-    void syncNativeSmsShortCodes(bankSmsShortCodes);
-    void syncNativeNotificationPackages(notificationPackages);
+    syncNativeSmsShortCodes(bankSmsShortCodes).catch(() => undefined);
+    syncNativeNotificationPackages(notificationPackages).catch(() => undefined);
   }, [settingsReady, bankSmsShortCodes, notificationPackages]);
 
   useEffect(() => {
     if (!settingsReady) return;
-    void setNativeBridgeDebugEnabled(bridgeDebugEnabled);
-    void setNativeBackgroundSyncEnabled(backgroundSyncEnabled);
+    setNativeBridgeDebugEnabled(bridgeDebugEnabled).catch(() => undefined);
+    setNativeBackgroundSyncEnabled(backgroundSyncEnabled).catch(() => undefined);
   }, [settingsReady, bridgeDebugEnabled, backgroundSyncEnabled]);
 
+  // Listener único de AppState para captura, drenado de prompts y refresco al volver a foreground.
   useEffect(() => {
     if (!settingsReady) return;
-    void resumeRef.current();
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void resumeRef.current();
+    resumeRef.current().catch(() => undefined);
+
+    const drainPrompts = () => {
+      if (!isAndroidCapturePromptAvailable()) return;
+      drainAndApplyCapturePrompts(applyPromptAction).catch(() => undefined);
+    };
+    drainPrompts();
+
+    const unsubscribePrompt = isAndroidCapturePromptAvailable()
+      ? subscribeCapturePromptActions(drainPrompts)
+      : () => undefined;
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      const prev = lastAppStateRef.current;
+      lastAppStateRef.current = nextState;
+      if (prev !== "active" && nextState === "active") {
+        resumeRef.current().catch(() => undefined);
+        drainPrompts();
+        setPromptTick((tick) => tick + 1);
+      }
     });
-    return () => sub.remove();
-  }, [settingsReady, notifAvailable, smsAvailable]);
+
+    return () => {
+      unsubscribePrompt();
+      appStateSub.remove();
+    };
+  }, [settingsReady, notifAvailable, smsAvailable, applyPromptAction]);
 
   useEffect(() => {
     if (!walletListening || !notifAvailable || !walletAccess) return;
     const unsubscribe = subscribeWalletNotifications((item) => {
       processNotificationBatch([item]);
-      if (item.id) void markNotificationsConsumed([item.id]);
+      if (item.id) markNotificationsConsumed([item.id]).catch(() => undefined);
       if (typeof item.postedAt === "number" && item.postedAt > 0) {
         walletSinceRef.current = Math.max(walletSinceRef.current ?? 0, item.postedAt + 1);
       }
       setWalletLastSync(new Date().toLocaleTimeString("es-CO"));
     });
     const timer = setInterval(() => {
-      void runWalletSync();
+      if (AppState.currentState === "active") {
+        runWalletSync().catch(() => undefined);
+      }
     }, 60000);
     return () => {
       unsubscribe();
@@ -331,52 +403,22 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
     if (!smsEnabled || !smsAvailable) return;
     const unsubscribe = subscribeBankSms((item) => {
       processSmsBatch([item]);
-      if (item.id) void markSmsConsumed([item.id]);
+      if (item.id) markSmsConsumed([item.id]).catch(() => undefined);
       if (typeof item.receivedAt === "number" && item.receivedAt > 0) {
         smsSinceRef.current = Math.max(smsSinceRef.current ?? 0, item.receivedAt + 1);
       }
       setSmsLastSync(new Date().toLocaleTimeString("es-CO"));
     });
     const timer = setInterval(() => {
-      void runSmsSync();
+      if (AppState.currentState === "active") {
+        runSmsSync().catch(() => undefined);
+      }
     }, 60000);
     return () => {
       unsubscribe();
       clearInterval(timer);
     };
   }, [smsEnabled, smsAvailable, processSmsBatch, runSmsSync]);
-
-  const applyPromptAction = useCallback((action: CapturePromptAction) => {
-    const state = useFinanceStore.getState();
-    const detection = state.smsDetections.find((item) => item.id === action.id);
-    if (!detection || detection.status !== "pending" || detection.duplicate) return;
-    if (!detection.amount || detection.amount <= 0) return;
-    if (action.action === "accept") state.acceptSms(detection.id);
-    else state.discardSms(detection.id);
-  }, []);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") setPromptTick((tick) => tick + 1);
-    });
-    return () => sub.remove();
-  }, []);
-
-  useEffect(() => {
-    if (!settingsReady || !isAndroidCapturePromptAvailable()) return;
-    const apply = () => drainAndApplyCapturePrompts(applyPromptAction);
-    void apply();
-    const unsubscribe = subscribeCapturePromptActions(() => {
-      void apply();
-    });
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void apply();
-    });
-    return () => {
-      unsubscribe();
-      sub.remove();
-    };
-  }, [settingsReady, applyPromptAction]);
 
   useEffect(() => {
     if (!settingsReady || !isAndroidCapturePromptAvailable()) return;
@@ -392,11 +434,15 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
     const stale = [...promptedIdsRef.current].filter((id) => !pendingIds.has(id));
     if (stale.length > 0) {
       stale.forEach((id) => promptedIdsRef.current.delete(id));
-      void dismissCapturePrompts(stale);
+      dismissCapturePrompts(stale).catch(() => undefined);
     }
 
     const fresh = smsDetections.filter((item) => {
-      if (baseline.has(item.id) || promptedIdsRef.current.has(item.id) || promptingIdsRef.current.has(item.id)) {
+      if (
+        baseline.has(item.id) ||
+        promptedIdsRef.current.has(item.id) ||
+        promptingIdsRef.current.has(item.id)
+      ) {
         return false;
       }
       if (!isPromptableDetection(item) || !isRecentCaptureDetection(item)) {
@@ -408,7 +454,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
     if (fresh.length === 0) return;
 
     let cancelled = false;
-    void (async () => {
+    (async () => {
       let allowed = await areCapturePromptsEnabled();
       if (!allowed) {
         if (cancelled || AppState.currentState !== "active" || promptPermissionAskedRef.current) return;
@@ -431,7 +477,7 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
           promptingIdsRef.current.delete(detection.id);
         }
       }
-    })();
+    })().catch(() => undefined);
 
     return () => {
       cancelled = true;

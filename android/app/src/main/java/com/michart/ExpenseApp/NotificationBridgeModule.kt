@@ -14,6 +14,7 @@ import com.facebook.react.bridge.WritableNativeArray
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.module.annotations.ReactModule
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +37,12 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
 
   override fun initialize() {
     super.initialize()
-    companionContext = reactContext
+    companionContext = WeakReference(reactContext)
   }
 
   override fun invalidate() {
     scope.cancel()
-    if (companionContext === reactContext) {
+    if (companionContext?.get() === reactContext) {
       companionContext = null
     }
     super.invalidate()
@@ -74,18 +75,8 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
   fun getRecentNotifications(params: ReadableMap?, promise: Promise) {
     scope.launch {
       try {
-        val sinceMs: Long? =
-          if (params != null && params.hasKey("sinceTimestamp") && params.getType("sinceTimestamp") != ReadableType.Null) {
-            params.getDouble("sinceTimestamp").toLong()
-          } else {
-            null
-          }
-        val limit =
-          if (params != null && params.hasKey("limit") && params.getType("limit") != ReadableType.Null) {
-            params.getInt("limit").coerceIn(1, 200)
-          } else {
-            40
-          }
+        val sinceMs: Long? = params?.numberOrNull("sinceTimestamp")?.toLong()
+        val limit = (params?.numberOrNull("limit")?.toInt() ?: 40).coerceIn(1, 200)
 
         WalletNotificationListenerService.requestIngest(reactContext)
         val buffer = WalletNotificationListenerService.getBuffered(reactContext)
@@ -124,7 +115,7 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
       try {
         WalletNotificationListenerService.markConsumed(
           reactContext,
-          readableArrayToStrings(params?.getArray("ids")),
+          readableArrayToStrings(params?.getArraySafe("ids")),
         )
         promise.resolve(true)
       } catch (e: Exception) {
@@ -139,7 +130,7 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
       try {
         WalletNotificationListenerService.setWatchedPackages(
           reactContext,
-          readableArrayToStrings(params?.getArray("packages")),
+          readableArrayToStrings(params?.getArraySafe("packages")),
         )
         promise.resolve(true)
       } catch (e: Exception) {
@@ -277,6 +268,17 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
     return map
   }
 
+  private fun ReadableMap.getArraySafe(key: String): ReadableArray? {
+    if (!hasKey(key) || getType(key) != ReadableType.Array) return null
+    return getArray(key)
+  }
+
+  private fun ReadableMap.numberOrNull(key: String): Double? {
+    if (!hasKey(key) || getType(key) != ReadableType.Number) return null
+    val value = getDouble(key)
+    return if (value.isFinite()) value else null
+  }
+
   private fun readableArrayToStrings(array: ReadableArray?): List<String> {
     if (array == null) return emptyList()
     val out = ArrayList<String>(array.size())
@@ -291,10 +293,10 @@ class NotificationBridgeModule(private val reactContext: ReactApplicationContext
 
   companion object {
     @Volatile
-    private var companionContext: ReactApplicationContext? = null
+    private var companionContext: WeakReference<ReactApplicationContext>? = null
 
     fun emitNotificationCaptured(entry: JSONObject) {
-      val ctx = companionContext ?: return
+      val ctx = companionContext?.get() ?: return
       if (!ctx.hasActiveReactInstance()) return
       try {
         val map = Arguments.createMap()

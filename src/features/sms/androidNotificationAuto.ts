@@ -2,6 +2,7 @@ import {
   DeviceEventEmitter,
   EmitterSubscription,
   NativeEventEmitter,
+  type NativeModule,
   NativeModules,
   Platform,
 } from 'react-native';
@@ -107,10 +108,13 @@ export const subscribeWalletNotifications = (
   };
 
   let subscription: EmitterSubscription;
-  try {
-    const emitter = new NativeEventEmitter(NATIVE_MODULE as never);
+  if (
+    typeof NATIVE_MODULE.addListener === 'function' &&
+    typeof NATIVE_MODULE.removeListeners === 'function'
+  ) {
+    const emitter = new NativeEventEmitter(NATIVE_MODULE as NativeModule);
     subscription = emitter.addListener('WalletNotificationCaptured', handler);
-  } catch {
+  } else {
     subscription = DeviceEventEmitter.addListener('WalletNotificationCaptured', handler);
   }
 

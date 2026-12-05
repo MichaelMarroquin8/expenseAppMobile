@@ -11,6 +11,7 @@ type QuoteCacheEntry = {
 };
 
 const CACHE_TTL_MS = 20 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 10_000;
 const cache = new Map<string, QuoteCacheEntry>();
 const inflight = new Map<string, Promise<MarketQuote>>();
 
@@ -33,34 +34,41 @@ type YahooChartResponse = {
 
 const fetchQuoteFromYahoo = async (symbol: string): Promise<MarketQuote> => {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
-  const response = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'ExpenseApp/1.0',
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`No se pudo obtener el precio de ${symbol} (${response.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'ExpenseApp/1.0',
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`No se pudo obtener el precio de ${symbol} (${response.status})`);
+    }
+    const data = (await response.json()) as YahooChartResponse;
+    if (data.chart?.error) {
+      throw new Error(data.chart.error.description ?? `Símbolo no encontrado: ${symbol}`);
+    }
+    const meta = data.chart?.result?.[0]?.meta;
+    const price = meta?.regularMarketPrice ?? meta?.previousClose;
+    if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+      throw new Error(`Precio inválido para ${symbol}`);
+    }
+    const asOf =
+      typeof meta?.regularMarketTime === 'number'
+        ? new Date(meta.regularMarketTime * 1000).toISOString()
+        : new Date().toISOString();
+    return {
+      symbol: meta?.symbol ?? symbol,
+      price,
+      currency: (meta?.currency ?? 'USD').toUpperCase(),
+      asOf,
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  const data = (await response.json()) as YahooChartResponse;
-  if (data.chart?.error) {
-    throw new Error(data.chart.error.description ?? `Símbolo no encontrado: ${symbol}`);
-  }
-  const meta = data.chart?.result?.[0]?.meta;
-  const price = meta?.regularMarketPrice ?? meta?.previousClose;
-  if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
-    throw new Error(`Precio inválido para ${symbol}`);
-  }
-  const asOf =
-    typeof meta?.regularMarketTime === 'number'
-      ? new Date(meta.regularMarketTime * 1000).toISOString()
-      : new Date().toISOString();
-  return {
-    symbol: meta?.symbol ?? symbol,
-    price,
-    currency: (meta?.currency ?? 'USD').toUpperCase(),
-    asOf,
-  };
 };
 
 export const fetchQuote = async (rawSymbol: string): Promise<MarketQuote> => {

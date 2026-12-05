@@ -15,7 +15,13 @@ import {
   NotificationRawInput,
   parseWalletNotification,
 } from '../domain/notificationParser';
-import { clampAccountBalance, isInvestmentKind, isLiabilityKind, isReceivableKind } from '../domain/accounts';
+import {
+  clampAccountBalance,
+  isInvestmentKind,
+  isLiabilityKind,
+  isReceivableKind,
+  resolveDetectionAccountId,
+} from '../domain/accounts';
 import { learnMerchantRule, matchMerchantRule, sanitizeMerchantRule } from '../domain/merchantRules';
 import { sanitizeTombstone } from '../domain/syncMerge';
 import { applyMonthlyGoalContributions, catchUpRecurring } from '../domain/automations';
@@ -205,6 +211,8 @@ interface FinanceState {
   acceptSms: (detectionId: string, accountId?: string) => void;
   discardSms: (detectionId: string) => void;
   updateSettings: (settings: Partial<AppSettings>) => void;
+  /** Limpia los datos locales al cambiar a otro uid en el mismo dispositivo. */
+  resetLocalDataForAccountSwitch: () => void;
 }
 
 const CATEGORY_CATALOG_VERSION = 1;
@@ -313,7 +321,9 @@ const initialSettings: AppSettings = {
   appLockBiometric: false,
 };
 
-const createId = (prefix: string) => `${prefix}_${Date.now()}_${Math.round(Math.random() * 1000)}`;
+let idSeq = 0;
+const createId = (prefix: string) =>
+  `${prefix}_${Date.now()}_${++idSeq}_${Math.floor(Math.random() * 1_000_000).toString(36)}`;
 
 const syncReceivableAccounts = (
   accounts: FinanceAccount[],
@@ -345,8 +355,16 @@ const applyAccountMovement = (
   },
   mode: 'apply' | 'revert' = 'apply',
 ): FinanceAccount[] => {
+  if (!Number.isFinite(transaction.amount) || transaction.amount <= 0) return accounts;
+
   if (transaction.type === 'transfer' || transaction.type === 'card_payment') {
-    if (!transaction.accountId || !transaction.destinationAccountId) return accounts;
+    if (
+      !transaction.accountId ||
+      !transaction.destinationAccountId ||
+      transaction.accountId === transaction.destinationAccountId
+    ) {
+      return accounts;
+    }
     const factor = mode === 'apply' ? 1 : -1;
     return accounts.map((account) => {
       if (isInvestmentKind(account.kind)) return account;
@@ -434,6 +452,7 @@ export const useFinanceStore = create<FinanceState>()(
         }),
       addTransaction: (payload) =>
         set((state) => {
+          if (!Number.isFinite(payload.amount) || payload.amount < 0) return state;
           const stamped: Transaction = {
             ...payload,
             id: createId('tx'),
@@ -661,6 +680,9 @@ export const useFinanceStore = create<FinanceState>()(
         })),
       updateTransaction: (id, payload) =>
         set((state) => {
+          if (payload.amount !== undefined && (!Number.isFinite(payload.amount) || payload.amount < 0)) {
+            return state;
+          }
           const existing = state.transactions.find((tx) => tx.id === id);
           if (!existing) return state;
           const updated: Transaction = { ...existing, ...payload, updatedAt: new Date().toISOString() };
@@ -824,15 +846,15 @@ export const useFinanceStore = create<FinanceState>()(
               (resolvedLast4
                 ? state.cards.find((card) => card.last4 === resolvedLast4)
                 : undefined);
-          const accountFromMask = detection.accountLast4
-            ? state.accounts.find((account) => account.last4 === detection.accountLast4) ??
-              state.accounts.find((account) =>
-                `${account.name} ${account.provider} ${account.note ?? ''}`.includes(detection.accountLast4 ?? ''),
-              )
-            : undefined;
-          const resolvedAccountId =
-            explicitAccountId ??
-            (detection.accountLast4 ? accountFromMask?.id : linkedCard ? linkedCard.accountId : state.accounts[0]?.id);
+          const resolvedAccountId = resolveDetectionAccountId({
+            accounts: state.accounts,
+            cards: state.cards,
+            explicitAccountId,
+            accountLast4: detection.accountLast4,
+            last4: resolvedLast4,
+            cardId: linkedCard?.id,
+            bank: detection.bank,
+          });
 
           const fromNotification = detection.channel === 'notification';
           const kind = detection.direction === 'in' ? 'income' : 'expense';
@@ -904,6 +926,30 @@ export const useFinanceStore = create<FinanceState>()(
           }
           return { settings: next };
         }),
+      resetLocalDataForAccountSwitch: () =>
+        set((state) => ({
+          onboardingDone: false,
+          transactions: [],
+          transactionCategories: defaultTransactionCategories,
+          incomeCategories: defaultIncomeCategories,
+          categoryIcons: defaultCategoryIcons,
+          categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+          accounts: [],
+          receivables: [],
+          holdings: [],
+          budgets: [],
+          goals: [],
+          cards: [],
+          smsDetections: [],
+          merchantRules: [],
+          transactionTombstones: [],
+          settings: {
+            ...initialSettings,
+            colorScheme: state.settings.colorScheme,
+            appLockEnabled: state.settings.appLockEnabled,
+            appLockBiometric: state.settings.appLockBiometric,
+          },
+        })),
     }),
     {
       // v2: arranque sin datos demo (v1 traía semillas USD/cuentas/tarjetas).

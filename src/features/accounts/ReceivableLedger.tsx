@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAppNavigation } from '../../app/navigation/types';
 import { ConfirmModal, PremiumCard, SectionTitle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatCalendarDate, formatMoney } from '../../core/utils/format';
@@ -24,7 +24,7 @@ const latestPayment = (debt: ReceivableDebt) =>
 
 export function ReceivableLedger({ account }: { account: FinanceAccount }) {
   const { theme } = useAppTheme();
-  const navigation = useNavigation<any>();
+  const navigation = useAppNavigation();
   const receivables = useFinanceStore((state) => state.receivables);
   const alignReceivableBalance = useFinanceStore((state) => state.alignReceivableBalance);
   const [alignOpen, setAlignOpen] = useState(false);

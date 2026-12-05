@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStackNavigation } from '../../app/navigation/types';
 import { DateField } from '../../components/DateField';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
@@ -34,7 +35,7 @@ type TimelineItem = {
 export function ReceivableDebtScreen() {
   const { theme, activeMode } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
+  const navigation = useStackNavigation<'ReceivableDebt'>();
   const route = useRoute<DebtRoute>();
   const { accountId, debtId } = route.params;
 

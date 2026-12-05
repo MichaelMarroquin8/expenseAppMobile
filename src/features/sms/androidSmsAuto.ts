@@ -2,6 +2,7 @@ import {
   DeviceEventEmitter,
   EmitterSubscription,
   NativeEventEmitter,
+  type NativeModule,
   PermissionsAndroid,
   Platform,
 } from 'react-native';
@@ -139,10 +140,13 @@ export const subscribeBankSms = (
   };
 
   let subscription: EmitterSubscription;
-  try {
-    const emitter = new NativeEventEmitter(NATIVE_MODULE as never);
+  if (
+    typeof NATIVE_MODULE.addListener === 'function' &&
+    typeof NATIVE_MODULE.removeListeners === 'function'
+  ) {
+    const emitter = new NativeEventEmitter(NATIVE_MODULE as NativeModule);
     subscription = emitter.addListener('BankSmsCaptured', handler);
-  } catch {
+  } else {
     subscription = DeviceEventEmitter.addListener('BankSmsCaptured', handler);
   }
 

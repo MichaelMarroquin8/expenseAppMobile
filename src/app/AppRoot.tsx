@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState, type AppStateStatus, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -13,13 +13,17 @@ import { AppLockGate } from '../features/lock/AppLockGate';
 import { useFinanceReminders } from '../features/reminders/useFinanceReminders';
 import { useFinanceStore } from '../store/useFinanceStore';
 
-void SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function RootSwitch() {
   const onboardingDone = useFinanceStore((state) => state.onboardingDone);
   const { activeMode, theme } = useAppTheme();
   const { loading } = useAuth();
   const [hydrated, setHydrated] = useState(() => useFinanceStore.persist.hasHydrated());
+  const [bootTimedOut, setBootTimedOut] = useState(false);
+
+  const splashHiddenRef = useRef(false);
+  const lastAppStateRef = useRef<AppStateStatus>(AppState.currentState);
 
   useEffect(() => {
     if (useFinanceStore.persist.hasHydrated()) {
@@ -29,16 +33,18 @@ function RootSwitch() {
     return useFinanceStore.persist.onFinishHydration(() => setHydrated(true));
   }, []);
 
-  const [bootTimedOut, setBootTimedOut] = useState(false);
-
   useEffect(() => {
     const timer = setTimeout(() => setBootTimedOut(true), 4000);
     return () => clearTimeout(timer);
   }, []);
 
+  const booting = (loading || !hydrated) && !bootTimedOut;
+
   useEffect(() => {
-    void SplashScreen.hideAsync();
-  }, []);
+    if (booting || splashHiddenRef.current) return;
+    splashHiddenRef.current = true;
+    SplashScreen.hideAsync().catch(() => undefined);
+  }, [booting]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -46,15 +52,16 @@ function RootSwitch() {
   }, [hydrated]);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (status) => {
-      if (status === 'active' && useFinanceStore.persist.hasHydrated()) {
+    const subscription = AppState.addEventListener('change', (nextStatus) => {
+      const prev = lastAppStateRef.current;
+      lastAppStateRef.current = nextStatus;
+      if (prev !== 'active' && nextStatus === 'active' && useFinanceStore.persist.hasHydrated()) {
         useFinanceStore.getState().catchUpAutomations();
       }
     });
     return () => subscription.remove();
   }, []);
 
-  const booting = (loading || !hydrated) && !bootTimedOut;
   useFinanceReminders(hydrated);
 
   return (

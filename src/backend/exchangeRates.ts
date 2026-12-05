@@ -5,45 +5,70 @@ type RatesCache = {
 };
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-let cache: RatesCache | null = null;
-let inflight: Promise<RatesCache> | null = null;
+const REQUEST_TIMEOUT_MS = 10_000;
+const cache = new Map<string, RatesCache>();
+const inflight = new Map<string, Promise<RatesCache>>();
+
+const RATE_NUMBER_FORMATTER = new Intl.NumberFormat('es-CO', {
+  maximumFractionDigits: 4,
+  minimumFractionDigits: 0,
+});
 
 const fetchRatesFromApi = async (base: string): Promise<RatesCache> => {
-  const response = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`);
-  if (!response.ok) {
-    throw new Error(`No se pudieron cargar las tasas (${response.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`No se pudieron cargar las tasas (${response.status})`);
+    }
+    const data = (await response.json()) as {
+      result?: string;
+      base_code?: string;
+      rates?: Record<string, unknown>;
+    };
+    if (data.result !== 'success' || !data.rates || typeof data.rates !== 'object') {
+      throw new Error('Respuesta inválida de tasas de cambio');
+    }
+    const sanitized: Record<string, number> = { [base]: 1 };
+    for (const [code, value] of Object.entries(data.rates)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        sanitized[code.toUpperCase()] = value;
+      }
+    }
+    return {
+      base: (data.base_code ?? base).toUpperCase(),
+      rates: sanitized,
+      fetchedAt: Date.now(),
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  const data = (await response.json()) as {
-    result?: string;
-    base_code?: string;
-    rates?: Record<string, number>;
-  };
-  if (data.result !== 'success' || !data.rates) {
-    throw new Error('Respuesta inválida de tasas de cambio');
-  }
-  return {
-    base: data.base_code ?? base,
-    rates: { ...data.rates, [base]: 1 },
-    fetchedAt: Date.now(),
-  };
 };
 
 export const getExchangeRates = async (base: string): Promise<Record<string, number>> => {
-  const normalizedBase = base.toUpperCase();
-  if (cache && cache.base === normalizedBase && Date.now() - cache.fetchedAt < CACHE_TTL_MS) {
-    return cache.rates;
+  const normalizedBase = base.trim().toUpperCase();
+  const cached = cache.get(normalizedBase);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    return cached.rates;
   }
-  if (!inflight) {
-    inflight = fetchRatesFromApi(normalizedBase)
+
+  let pending = inflight.get(normalizedBase);
+  if (!pending) {
+    pending = fetchRatesFromApi(normalizedBase)
       .then((result) => {
-        cache = result;
+        cache.set(normalizedBase, result);
         return result;
       })
       .finally(() => {
-        inflight = null;
+        inflight.delete(normalizedBase);
       });
+    inflight.set(normalizedBase, pending);
   }
-  const result = await inflight;
+
+  const result = await pending;
   return result.rates;
 };
 
@@ -60,7 +85,7 @@ export const getUnitsOfBasePerOne = (
   const to = base.toUpperCase();
   if (from === to) return 1;
   const quote = rates[from];
-  if (!quote || quote <= 0) return null;
+  if (!quote || !Number.isFinite(quote) || quote <= 0) return null;
   // API con base=`to`: rates[from] = unidades de `from` por 1 `to`
   return 1 / quote;
 };
@@ -80,10 +105,4 @@ export const formatExchangeRateLabel = (
   fromCurrency: string,
   base: string,
   unitsOfBasePerOne: number,
-): string => {
-  const formatted = new Intl.NumberFormat('es-CO', {
-    maximumFractionDigits: 4,
-    minimumFractionDigits: 0,
-  }).format(unitsOfBasePerOne);
-  return `${fromCurrency} 1 = ${base} ${formatted}`;
-};
+): string => `${fromCurrency} 1 = ${base} ${RATE_NUMBER_FORMATTER.format(unitsOfBasePerOne)}`;

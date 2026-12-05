@@ -9,7 +9,7 @@ import java.nio.charset.Charset
 
 /**
  * Cola JSON durable con escritura atómica (tmp + rename vía [AtomicFile]).
- * Reemplaza el buffer monolítico en SharedPreferences.
+ * Mantiene orden newest-first y es thread-safe por instancia singleton.
  */
 class AtomicJsonQueue(
   context: Context,
@@ -18,44 +18,24 @@ class AtomicJsonQueue(
   private val idKey: String = "id",
 ) {
   private val lock = Any()
-  private val file = File(context.filesDir, fileName)
+  private val appContext = context.applicationContext
+  private val file = File(appContext.filesDir, fileName)
   private val atomic = AtomicFile(file)
   private val charset: Charset = Charsets.UTF_8
 
-  fun read(): JSONArray =
-    synchronized(lock) {
-      if (!file.exists() || file.length() == 0L) return JSONArray()
-      return try {
-        atomic.openRead().use { input ->
-          val bytes = input.readBytes()
-          JSONArray(String(bytes, charset))
-        }
-      } catch (_: Exception) {
-        JSONArray()
-      }
-    }
+  fun read(): JSONArray = synchronized(lock) { readUnlocked() }
 
   fun write(array: JSONArray) {
-    synchronized(lock) {
-      val text = array.toString()
-      val out = atomic.startWrite()
-      try {
-        out.write(text.toByteArray(charset))
-        atomic.finishWrite(out)
-      } catch (e: Exception) {
-        atomic.failWrite(out)
-        throw e
-      }
-    }
+    synchronized(lock) { writeUnlocked(array) }
   }
 
   fun clear() {
-    write(JSONArray())
+    synchronized(lock) { writeUnlocked(JSONArray()) }
   }
 
-  fun size(): Int = read().length()
+  fun size(): Int = synchronized(lock) { readUnlocked().length() }
 
-  /** Inserta al frente; deduplica por [idKey]. Retorna false si ya existía. */
+  /** Inserta al frente (más reciente primero); deduplica por [idKey]. Retorna false si ya existía. */
   fun append(entry: JSONObject): Boolean {
     synchronized(lock) {
       val current = readUnlocked()
@@ -67,11 +47,12 @@ class AtomicJsonQueue(
           }
         }
       }
+
       val next = JSONArray()
       next.put(entry)
-      val keep = (maxSize - 1).coerceAtLeast(0)
-      val start = (current.length() - keep).coerceAtLeast(0)
-      for (i in start until current.length()) {
+      // current está en orden newest-first: conservar los primeros (maxSize - 1) descarta los más antiguos.
+      val keep = (maxSize - 1).coerceAtLeast(0).coerceAtMost(current.length())
+      for (i in 0 until keep) {
         next.put(current.get(i))
       }
       writeUnlocked(next)
@@ -95,27 +76,25 @@ class AtomicJsonQueue(
     }
   }
 
-  /**
-   * Migra una sola vez desde SharedPreferences si el archivo está vacío.
-   */
+  /** Migra una sola vez desde SharedPreferences si el archivo atómico aún no tiene datos. */
   fun migrateFromPrefsIfEmpty(context: Context, prefsName: String, prefsKey: String) {
     synchronized(lock) {
       if (file.exists() && file.length() > 0L) return
-      val raw =
-        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getString(prefsKey, null)
-          ?: return
+      val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+      val raw = prefs.getString(prefsKey, null) ?: return
       try {
         val arr = JSONArray(raw)
         if (arr.length() > 0) {
-          writeUnlocked(arr)
-          context
-            .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-            .edit()
-            .remove(prefsKey)
-            .apply()
+          val bounded = JSONArray()
+          val limit = arr.length().coerceAtMost(maxSize)
+          for (i in 0 until limit) {
+            bounded.put(arr.get(i))
+          }
+          writeUnlocked(bounded)
         }
+        prefs.edit().remove(prefsKey).apply()
       } catch (_: Exception) {
-        // ignore corrupt prefs
+        prefs.edit().remove(prefsKey).apply()
       }
     }
   }
@@ -150,10 +129,11 @@ class AtomicJsonQueue(
     fun sms(context: Context): AtomicJsonQueue {
       val existing = smsQueue
       if (existing != null) return existing
+      val app = context.applicationContext
       return synchronized(this) {
         smsQueue
-          ?: AtomicJsonQueue(context.applicationContext, "expenseapp_sms_buffer.json").also {
-            it.migrateFromPrefsIfEmpty(context, "expenseapp_bank_sms", "buffer")
+          ?: AtomicJsonQueue(app, "expenseapp_sms_buffer.json").also {
+            it.migrateFromPrefsIfEmpty(app, "expenseapp_bank_sms", "buffer")
             smsQueue = it
           }
       }
@@ -162,10 +142,11 @@ class AtomicJsonQueue(
     fun notifications(context: Context): AtomicJsonQueue {
       val existing = notifQueue
       if (existing != null) return existing
+      val app = context.applicationContext
       return synchronized(this) {
         notifQueue
-          ?: AtomicJsonQueue(context.applicationContext, "expenseapp_notif_buffer.json").also {
-            it.migrateFromPrefsIfEmpty(context, "expenseapp_wallet_notifications", "buffer")
+          ?: AtomicJsonQueue(app, "expenseapp_notif_buffer.json").also {
+            it.migrateFromPrefsIfEmpty(app, "expenseapp_wallet_notifications", "buffer")
             notifQueue = it
           }
       }

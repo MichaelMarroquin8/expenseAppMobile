@@ -1,134 +1,114 @@
+import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { formatMoney } from '../../core/utils/format';
 import { cardDebt } from '../../domain/cardLedger';
-import { FinanceAccount, PaymentCard, SavingsGoal } from '../../domain/models';
+import type { FinanceAccount, PaymentCard, SavingsGoal } from '../../domain/models';
 
 const CHANNEL_ID = 'finance-reminders';
 const PREFIX = 'fin-';
 
-type NotificationsModule = typeof import('expo-notifications');
+let handlerConfigured = false;
+let scheduleChain: Promise<void> = Promise.resolve();
+let lastAppliedFingerprint: string | null = null;
 
-let notifications: NotificationsModule | null | undefined;
-let handlerReady = false;
+interface ReminderEntry {
+  identifier: string;
+  day: number;
+  title: string;
+  body: string;
+}
 
-const getNotifications = (): NotificationsModule | null => {
-  if (notifications !== undefined) return notifications;
-  try {
-    const loaded = require('expo-notifications') as NotificationsModule;
-    if (!handlerReady) {
-      loaded.setNotificationHandler({
-        handleNotification: async () => ({
-          shouldShowBanner: true,
-          shouldShowList: true,
-          shouldPlaySound: false,
-          shouldSetBadge: false,
-        }),
-      });
-      handlerReady = true;
-    }
-    notifications = loaded;
-    return loaded;
-  } catch {
-    notifications = null;
-    return null;
-  }
+const ensureHandler = (): void => {
+  if (handlerConfigured || Platform.OS === 'web') return;
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+    }),
+  });
+  handlerConfigured = true;
 };
 
-const ensureChannel = async (api: NotificationsModule) => {
+const ensureChannel = async (): Promise<void> => {
   if (Platform.OS !== 'android') return;
-  await api.setNotificationChannelAsync(CHANNEL_ID, {
+  await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: 'Recordatorios',
-    importance: api.AndroidImportance.HIGH,
-    lockscreenVisibility: api.AndroidNotificationVisibility.PUBLIC,
+    importance: Notifications.AndroidImportance.HIGH,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
     vibrationPattern: [0, 180],
   });
 };
 
 export const requestReminderPermission = async (): Promise<boolean> => {
   if (Platform.OS === 'web') return false;
-  const api = getNotifications();
-  if (!api) return false;
-  const current = await api.getPermissionsAsync();
+  ensureHandler();
+  const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
-  const next = await api.requestPermissionsAsync();
+  const next = await Notifications.requestPermissionsAsync();
   return next.granted;
 };
 
-const cancelOurs = async (api: NotificationsModule) => {
-  const scheduled = await api.getAllScheduledNotificationsAsync();
+const cancelOurs = async (): Promise<void> => {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     scheduled
       .filter((item) => item.identifier.startsWith(PREFIX))
-      .map((item) => api.cancelScheduledNotificationAsync(item.identifier)),
+      .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)),
   );
 };
 
-const scheduleMonthly = async (
-  api: NotificationsModule,
-  identifier: string,
-  day: number,
-  title: string,
-  body: string,
-) => {
-  if (day < 1 || day > 31) return;
-  await api.scheduleNotificationAsync({
-    identifier,
+const scheduleMonthly = async (entry: ReminderEntry): Promise<void> => {
+  if (entry.day < 1 || entry.day > 31) return;
+  await Notifications.scheduleNotificationAsync({
+    identifier: entry.identifier,
     content: {
-      title,
-      body,
+      title: entry.title,
+      body: entry.body,
       sound: false,
     },
     trigger: {
-      type: api.SchedulableTriggerInputTypes.MONTHLY,
+      type: Notifications.SchedulableTriggerInputTypes.MONTHLY,
       channelId: CHANNEL_ID,
-      day,
+      day: entry.day,
       hour: 9,
       minute: 0,
     },
   });
 };
 
-/**
- * Programa avisos del sistema para corte, pago y meta.
- * Se reescriben al abrir la app para que el texto lleve la deuda o el faltante de ese momento.
- */
-export const refreshFinanceReminders = async (input: {
+export interface ReminderRefreshInput {
   enabled: boolean;
   currency: string;
   cards: PaymentCard[];
   accounts: FinanceAccount[];
   goals: SavingsGoal[];
-}): Promise<void> => {
-  if (Platform.OS === 'web') return;
-  const api = getNotifications();
-  if (!api) return;
-  await cancelOurs(api);
-  if (!input.enabled) return;
-  const allowed = await requestReminderPermission();
-  if (!allowed) return;
-  await ensureChannel(api);
+}
+
+const buildReminderPlan = (input: ReminderRefreshInput): ReminderEntry[] => {
+  if (!input.enabled) return [];
+  const entries: ReminderEntry[] = [];
 
   for (const card of input.cards) {
     if (card.cardType !== 'credit') continue;
     if (typeof card.statementDay === 'number') {
-      await scheduleMonthly(
-        api,
-        `${PREFIX}statement-${card.id}`,
-        card.statementDay,
-        `Corte de ${card.alias}`,
-        'Hoy corta esta tarjeta. Las compras nuevas entran al siguiente periodo.',
-      );
+      entries.push({
+        identifier: `${PREFIX}statement-${card.id}`,
+        day: card.statementDay,
+        title: `Corte de ${card.alias}`,
+        body: 'Hoy corta esta tarjeta. Las compras nuevas entran al siguiente periodo.',
+      });
     }
     if (typeof card.dueDay === 'number') {
       const debt = cardDebt(card, input.accounts);
       if (debt > 0) {
-        await scheduleMonthly(
-          api,
-          `${PREFIX}due-${card.id}`,
-          card.dueDay,
-          `Pago de ${card.alias}`,
-          `Hoy se paga. La deuda es ${formatMoney(debt, input.currency)}.`,
-        );
+        entries.push({
+          identifier: `${PREFIX}due-${card.id}`,
+          day: card.dueDay,
+          title: `Pago de ${card.alias}`,
+          body: `Hoy se paga. La deuda es ${formatMoney(debt, input.currency)}.`,
+        });
       }
     }
   }
@@ -140,12 +120,44 @@ export const refreshFinanceReminders = async (input: {
       typeof goal.autoContribution === 'number' && goal.autoContribution > 0
         ? ` El aporte del mes es ${formatMoney(goal.autoContribution, input.currency)}.`
         : '';
-    await scheduleMonthly(
-      api,
-      `${PREFIX}goal-${goal.id}`,
-      1,
-      goal.title,
-      `Este mes faltan ${formatMoney(remaining, input.currency)}.${contribution}`,
-    );
+    entries.push({
+      identifier: `${PREFIX}goal-${goal.id}`,
+      day: 1,
+      title: goal.title,
+      body: `Este mes faltan ${formatMoney(remaining, input.currency)}.${contribution}`,
+    });
   }
+
+  return entries;
+};
+
+/**
+ * Serializa cancelación + reprogramación de recordatorios y omite llamadas a AlarmManager
+ * cuando el plan efectivo no ha cambiado.
+ */
+export const refreshFinanceReminders = (input: ReminderRefreshInput): Promise<void> => {
+  if (Platform.OS === 'web') return Promise.resolve();
+  const plan = buildReminderPlan(input);
+  const fingerprint = JSON.stringify({ enabled: input.enabled, plan });
+  if (fingerprint === lastAppliedFingerprint) return Promise.resolve();
+
+  const run = scheduleChain.then(async () => {
+    if (fingerprint === lastAppliedFingerprint) return;
+    ensureHandler();
+    await cancelOurs();
+    if (!input.enabled || plan.length === 0) {
+      lastAppliedFingerprint = fingerprint;
+      return;
+    }
+    const allowed = await requestReminderPermission();
+    if (!allowed) return;
+    await ensureChannel();
+    for (const entry of plan) {
+      await scheduleMonthly(entry);
+    }
+    lastAppliedFingerprint = fingerprint;
+  });
+
+  scheduleChain = run.catch(() => undefined);
+  return run;
 };

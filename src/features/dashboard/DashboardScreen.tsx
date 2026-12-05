@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
+import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { formatMoney, monthKey, monthKeyFromIso } from '../../core/utils/format';
@@ -27,17 +28,32 @@ const Stat = ({ label, value, color }: { label: string; value: string; color: st
 export function DashboardScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<any>();
-  const transactions = useFinanceStore((state) => state.transactions);
-  const accounts = useFinanceStore((state) => state.accounts);
-  const holdings = useFinanceStore((state) => state.holdings);
-  const budgets = useFinanceStore((state) => state.budgets);
-  const goals = useFinanceStore((state) => state.goals);
-  const cards = useFinanceStore((state) => state.cards);
-  const remindersEnabled = useFinanceStore((state) => state.settings.remindersEnabled);
-  const balancesHidden = useFinanceStore((state) => state.settings.balancesHidden);
-  const updateSettings = useFinanceStore((state) => state.updateSettings);
-  const currency = useFinanceStore((state) => state.settings.currency);
+  const navigation = useAppNavigation();
+  const {
+    transactions,
+    accounts,
+    holdings,
+    budgets,
+    goals,
+    cards,
+    remindersEnabled,
+    balancesHidden,
+    updateSettings,
+    currency,
+  } = useFinanceStore(
+    useShallow((state) => ({
+      transactions: state.transactions,
+      accounts: state.accounts,
+      holdings: state.holdings,
+      budgets: state.budgets,
+      goals: state.goals,
+      cards: state.cards,
+      remindersEnabled: state.settings.remindersEnabled,
+      balancesHidden: state.settings.balancesHidden,
+      updateSettings: state.updateSettings,
+      currency: state.settings.currency,
+    })),
+  );
   const [rates, setRates] = useState<Record<string, number> | null>(null);
 
   useEffect(() => {

@@ -17,6 +17,7 @@ import {
   formatShortDate,
   parseAmountInput,
 } from "../../core/utils/format";
+import { resolveDetectionAccountId } from "../../domain/accounts";
 import { budgetCrossingMessage } from "../../domain/budgets";
 import { extractCardLast4, reconcileDetections, SmsRawInput } from "../../domain/smsParser";
 import { useFinanceStore } from "../../store/useFinanceStore";
@@ -103,11 +104,16 @@ export function SmsInboxScreen() {
             ? undefined
             : (item.cardId ? cards.find((card) => card.id === item.cardId) : undefined) ??
               (resolvedLast4 ? cards.find((card) => card.last4 === resolvedLast4) : undefined);
-          const linkedAccount = item.accountLast4
-            ? accounts.find((account) => account.last4 === item.accountLast4) ??
-              accounts.find((account) =>
-                `${account.name} ${account.provider} ${account.note ?? ''}`.includes(item.accountLast4 ?? ''),
-              )
+          const resolvedAccountId = resolveDetectionAccountId({
+            accounts,
+            cards,
+            accountLast4: item.accountLast4,
+            last4: resolvedLast4,
+            cardId: linkedCard?.id,
+            bank: item.bank,
+          });
+          const linkedAccount = resolvedAccountId
+            ? accounts.find((account) => account.id === resolvedAccountId)
             : undefined;
           return (
             <PremiumCard key={item.id}>
@@ -182,20 +188,20 @@ export function SmsInboxScreen() {
                 {item.accountLast4 ? ` • cuenta •••• ${item.accountLast4}` : ""}
                 {resolvedLast4 ? ` • •••• ${resolvedLast4}` : ""}
               </Text>
-              {item.accountLast4 ? (
-                <Text style={[styles.meta, { color: linkedAccount ? theme.success : theme.warning }]}>
-                  {linkedAccount
-                    ? `Sale de ${linkedAccount.name}`
-                    : `Transferencia desde la cuenta •••• ${item.accountLast4}. Pon esos 4 dígitos en la cuenta para descontarla ahí.`}
-                </Text>
-              ) : linkedCard ? (
+              {linkedAccount ? (
                 <Text style={[styles.meta, { color: theme.success }]}>
-                  Asociada a tarjeta {linkedCard.alias}
+                  {linkedCard
+                    ? `Sale de ${linkedAccount.name} · tarjeta ${linkedCard.alias}`
+                    : `Sale de ${linkedAccount.name}`}
+                </Text>
+              ) : item.accountLast4 ? (
+                <Text style={[styles.meta, { color: theme.warning }]}>
+                  {`Transferencia desde la cuenta •••• ${item.accountLast4}. Pon esos 4 dígitos en la cuenta para descontarla ahí.`}
                 </Text>
               ) : (
                 <Text style={[styles.meta, { color: theme.warning }]}>
-                  Sin tarjeta asociada
-                  {resolvedLast4 ? ` (agrega una con terminación ${resolvedLast4})` : ""}
+                  Sin cuenta de origen. Al confirmar no se descuenta de ninguna.
+                  {resolvedLast4 ? ` Agrega una tarjeta con terminación ${resolvedLast4}.` : ""}
                 </Text>
               )}
               {item.direction !== "in" && item.amount && item.amount > 0

@@ -90,15 +90,46 @@ export const formatMoney = (value: number, currency = 'COP'): string => {
   }
 };
 
+const stripLeadingZeros = (digits: string): string => digits.replace(/^0+(?=\d)/, '');
+
+const groupDigits = (digits: string, separator: string): string => {
+  const body = stripLeadingZeros(digits) || '0';
+  return body.replace(/\B(?=(\d{3})+(?!\d))/g, separator);
+};
+
+/**
+ * COP y el resto de monedas sin decimales.
+ * El punto agrupa miles aunque el grupo aún no tenga 3 dígitos: al pasar de
+ * "2.000" a "2.0000" el número es 20000, no 2. Solo la coma decimal con
+ * 1 o 2 centavos se descarta ("300,00" sigue siendo 300).
+ */
+const parseZeroDecimalAmount = (input: string, decimal: string): string => {
+  const cleaned = input.replace(/[^\d.,]/g, '');
+  if (!cleaned) return '';
+
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  const lastSep = Math.max(lastComma, lastDot);
+  if (lastSep >= 0 && cleaned[lastSep] === decimal) {
+    const fracDigits = cleaned.slice(lastSep + 1).replace(/\D/g, '');
+    if (fracDigits.length > 0 && fracDigits.length <= 2) {
+      return stripLeadingZeros(cleaned.slice(0, lastSep).replace(/\D/g, ''));
+    }
+  }
+
+  return stripLeadingZeros(cleaned.replace(/\D/g, ''));
+};
+
 export const parseAmountInput = (input: string, currency = 'COP'): string => {
   const { locale, maximumFractionDigits } = getCurrencyConfig(currency);
   const { decimal } = getSeparators(locale);
-  const allowed = maximumFractionDigits === 0 ? /[0-9]/g : new RegExp(`[0-9${decimal}.,]`, 'g');
-  const normalized = (input.match(allowed) ?? []).join('');
 
   if (maximumFractionDigits === 0) {
-    return normalized.replace(/\D/g, '');
+    return parseZeroDecimalAmount(input, decimal);
   }
+
+  const allowed = new RegExp(`[0-9${decimal}.,]`, 'g');
+  const normalized = (input.match(allowed) ?? []).join('');
 
   let raw = '';
   let hasDecimal = false;
@@ -122,16 +153,14 @@ export const parseAmountInput = (input: string, currency = 'COP'): string => {
 export const formatAmountInput = (rawValue: string, currency = 'COP'): string => {
   if (!rawValue) return '';
   const { locale, maximumFractionDigits } = getCurrencyConfig(currency);
-  const { decimal } = getSeparators(locale);
+  const { decimal, group } = getSeparators(locale);
 
   if (maximumFractionDigits === 0) {
-    const integer = Number(rawValue.replace(/\D/g, '') || '0');
-    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(integer);
+    return groupDigits(parseZeroDecimalAmount(rawValue, decimal), group);
   }
 
   const [intPart, decimalPart = ''] = rawValue.split('.');
-  const normalizedInt = Number((intPart || '0').replace(/\D/g, ''));
-  const formattedInt = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(normalizedInt);
+  const formattedInt = groupDigits((intPart || '').replace(/\D/g, ''), group);
   return decimalPart.length > 0 ? `${formattedInt}${decimal}${decimalPart}` : formattedInt;
 };
 

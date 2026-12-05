@@ -6,82 +6,115 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.TextUtils
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Captura notificaciones de pago (Wallet, Nu, Nequi y demás bancos activos)
- * y las guarda en un buffer local para que JS las deje pendientes de aprobar.
+ * Captura notificaciones de pago (Wallet, Nu, Nequi y bancos activos) fuera del hilo principal
+ * y las persiste en AtomicJsonQueue para aprobación en JS.
  */
 class WalletNotificationListenerService : NotificationListenerService() {
 
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
   override fun onListenerConnected() {
     super.onListenerConnected()
-    connectedService = this
+    connectedService = WeakReference(this)
     ingestActiveNotifications()
   }
 
   override fun onListenerDisconnected() {
-    if (connectedService === this) connectedService = null
+    if (connectedService?.get() === this) connectedService = null
     super.onListenerDisconnected()
+  }
+
+  override fun onDestroy() {
+    if (connectedService?.get() === this) connectedService = null
+    serviceScope.cancel()
+    super.onDestroy()
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
     if (sbn == null) return
-    capturePosted(sbn)
+    val extracted = extractNotification(sbn) ?: return
+    serviceScope.launch {
+      processExtracted(applicationContext, extracted)
+    }
   }
 
-  fun capturePosted(sbn: StatusBarNotification) {
-    val packageName = sbn.packageName ?: return
-    if (!getWatchedPackages(this).contains(packageName)) return
+  private data class ExtractedNotification(
+    val id: String,
+    val key: String,
+    val packageName: String,
+    val title: String,
+    val body: String,
+    val postedAt: Long,
+  )
 
-    val extras = sbn.notification?.extras ?: return
+  private fun extractNotification(sbn: StatusBarNotification): ExtractedNotification? {
+    val packageName = sbn.packageName ?: return null
+    val extras = sbn.notification?.extras ?: return null
     val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
     val text = extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
     val bigText = extras.getCharSequence("android.bigText")?.toString()?.trim().orEmpty()
     val lines = extras.getCharSequenceArray("android.textLines")
     val linesText = lines?.joinToString("\n") { it?.toString()?.trim().orEmpty() }?.trim().orEmpty()
-    val body = when {
-      bigText.isNotEmpty() -> bigText
-      text.isNotEmpty() -> text
-      linesText.isNotEmpty() -> linesText
-      else -> ""
-    }
+    val body =
+      when {
+        bigText.isNotEmpty() -> bigText
+        text.isNotEmpty() -> text
+        linesText.isNotEmpty() -> linesText
+        else -> ""
+      }
+    if (title.isEmpty() && body.isEmpty()) return null
+    return ExtractedNotification(
+      id = "$packageName:${sbn.key}:${sbn.postTime}",
+      key = sbn.key,
+      packageName = packageName,
+      title = title,
+      body = body,
+      postedAt = sbn.postTime,
+    )
+  }
 
-    if (title.isEmpty() && body.isEmpty()) return
-    val score = BridgeDiagnostics.scorePayment(title, body)
+  private fun processExtracted(appContext: Context, item: ExtractedNotification) {
+    if (!getWatchedPackages(appContext).contains(item.packageName)) return
+
+    val score = BridgeDiagnostics.scorePayment(item.title, item.body)
     if (!score.passes) {
-      BridgeDiagnostics.logRejection(this, packageName, title, body, score)
+      BridgeDiagnostics.logRejection(appContext, item.packageName, item.title, item.body, score)
       return
     }
 
     val entry =
       JSONObject()
-        .put("id", "${sbn.packageName}:${sbn.key}:${sbn.postTime}")
-        .put("key", sbn.key)
-        .put("packageName", packageName)
-        .put("title", title)
-        .put("text", body)
-        .put("postedAt", sbn.postTime)
+        .put("id", item.id)
+        .put("key", item.key)
+        .put("packageName", item.packageName)
+        .put("title", item.title)
+        .put("text", item.body)
+        .put("postedAt", item.postedAt)
 
-    appendNotification(applicationContext, entry)
-    BridgeDiagnostics.markNotificationCaptured(applicationContext, sbn.postTime)
-    NotificationBridgeModule.emitNotificationCaptured(entry)
+    val added = AtomicJsonQueue.notifications(appContext).append(entry)
+    if (added) {
+      BridgeDiagnostics.markNotificationCaptured(appContext, item.postedAt)
+      NotificationBridgeModule.emitNotificationCaptured(entry)
+    }
   }
 
   companion object {
     private const val PREFS = "expenseapp_wallet_notifications"
-    private const val KEY_BUFFER = "buffer"
     private const val KEY_PACKAGES = "watched_packages"
-    private const val MAX_BUFFER = 80
 
     @Volatile
-    private var connectedService: WalletNotificationListenerService? = null
+    private var connectedService: WeakReference<WalletNotificationListenerService>? = null
 
-    /**
-     * Misma lista que BANK_SOURCE_PRESETS en bankSources.ts.
-     * Si JS aún no guardó preferencias, igual se escuchan Nu y Nequi.
-     */
     val WATCHED_PACKAGES =
       setOf(
         "com.google.android.apps.walletnfcrel",
@@ -95,67 +128,64 @@ class WalletNotificationListenerService : NotificationListenerService() {
       )
 
     fun ingestActiveNotifications() {
-      val service = connectedService ?: return
+      val service = connectedService?.get() ?: return
       val active =
         try {
           service.activeNotifications
         } catch (_: Exception) {
           null
         } ?: return
-      for (sbn in active) {
-        service.capturePosted(sbn)
+
+      val extracted = active.mapNotNull { service.extractNotification(it) }
+      if (extracted.isEmpty()) return
+      val app = service.applicationContext
+      service.serviceScope.launch {
+        for (item in extracted) {
+          service.processExtracted(app, item)
+        }
       }
     }
 
     fun requestIngest(context: Context) {
       try {
-        if (connectedService != null) {
+        if (connectedService?.get() != null) {
           ingestActiveNotifications()
           return
         }
-        val component = ComponentName(context, WalletNotificationListenerService::class.java)
+        val component =
+          ComponentName(context.applicationContext, WalletNotificationListenerService::class.java)
         requestRebind(component)
       } catch (_: Exception) {
+        // El sistema reconectará el listener cuando el usuario otorgue permiso.
       }
     }
 
     fun isAccessEnabled(context: Context): Boolean {
       val flat =
         Settings.Secure.getString(
-          context.contentResolver,
+          context.applicationContext.contentResolver,
           "enabled_notification_listeners",
         ) ?: return false
       if (TextUtils.isEmpty(flat)) return false
-      val names = flat.split(':')
       val myPackage = context.packageName
-      for (name in names) {
+      for (name in flat.split(':')) {
         val component = ComponentName.unflattenFromString(name) ?: continue
         if (component.packageName == myPackage) return true
       }
       return false
     }
 
-    fun getBuffered(context: Context): JSONArray {
-      val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      val raw = prefs.getString(KEY_BUFFER, "[]") ?: "[]"
-      return try {
-        JSONArray(raw)
-      } catch (_: Exception) {
-        JSONArray()
-      }
-    }
+    fun getBuffered(context: Context): JSONArray = AtomicJsonQueue.notifications(context).read()
 
     fun clearBuffer(context: Context) {
-      context
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_BUFFER, "[]")
-        .apply()
+      AtomicJsonQueue.notifications(context).clear()
     }
 
     fun getWatchedPackages(context: Context): List<String> {
       val raw =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PACKAGES, null)
+        context.applicationContext
+          .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+          .getString(KEY_PACKAGES, null)
       if (raw.isNullOrBlank()) return WATCHED_PACKAGES.toList()
       return try {
         val array = JSONArray(raw)
@@ -172,11 +202,12 @@ class WalletNotificationListenerService : NotificationListenerService() {
 
     fun setWatchedPackages(context: Context, packages: List<String>) {
       val array = JSONArray()
+      val seen = HashSet<String>()
       for (pkg in packages) {
         val trimmed = pkg.trim()
-        if (trimmed.isNotEmpty()) array.put(trimmed)
+        if (trimmed.isNotEmpty() && seen.add(trimmed)) array.put(trimmed)
       }
-      context
+      context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .edit()
         .putString(KEY_PACKAGES, array.toString())
@@ -185,45 +216,7 @@ class WalletNotificationListenerService : NotificationListenerService() {
     }
 
     fun markConsumed(context: Context, ids: List<String>) {
-      if (ids.isEmpty()) return
-      val drop = ids.toSet()
-      val current = getBuffered(context)
-      val next = JSONArray()
-      for (i in 0 until current.length()) {
-        val item = current.optJSONObject(i) ?: continue
-        if (drop.contains(item.optString("id"))) continue
-        next.put(item)
-      }
-      context
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_BUFFER, next.toString())
-        .apply()
+      AtomicJsonQueue.notifications(context).markConsumed(ids)
     }
-
-    private fun appendNotification(context: Context, entry: JSONObject) {
-      val current = getBuffered(context)
-      // Evitar duplicados exactos por id
-      for (i in 0 until current.length()) {
-        if (current.optJSONObject(i)?.optString("id") == entry.optString("id")) {
-          return
-        }
-      }
-
-      val next = JSONArray()
-      next.put(entry)
-      val keep = (MAX_BUFFER - 1).coerceAtLeast(0)
-      val start = (current.length() - keep).coerceAtLeast(0)
-      for (i in start until current.length()) {
-        next.put(current.get(i))
-      }
-
-      context
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_BUFFER, next.toString())
-        .apply()
-    }
-
   }
 }
