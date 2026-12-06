@@ -409,8 +409,11 @@ export const isLikelyDuplicate = (
 const MAX_STORED_DETECTIONS = 80;
 
 const detectionTime = (item: SmsDetection): number => {
-  const time = item.occurredAt ? new Date(item.occurredAt).getTime() : Number.NaN;
-  return Number.isFinite(time) ? time : 0;
+  const occurred = item.occurredAt ? new Date(item.occurredAt).getTime() : Number.NaN;
+  const resolved = item.resolvedAt ? new Date(item.resolvedAt).getTime() : Number.NaN;
+  const safeOccurred = Number.isFinite(occurred) ? occurred : 0;
+  const safeResolved = Number.isFinite(resolved) ? resolved : 0;
+  return Math.max(safeOccurred, safeResolved);
 };
 
 /**

@@ -34,7 +34,12 @@ import { sanitizeMerchantRule } from '../../domain/merchantRules';
 import { mergeNetWorthSnapshots, sanitizeNetWorthSnapshot } from '../../domain/netWorthHistory';
 import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
-import { filterOutDeletedEntities, reconcileSharedLedger, sanitizeTombstone } from '../../domain/syncMerge';
+import {
+  filterOutDeletedEntities,
+  mergeSmsDetections,
+  reconcileSharedLedger,
+  sanitizeTombstone,
+} from '../../domain/syncMerge';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
 export type CloudSyncStatus = 'unknown' | 'checking' | 'synced' | 'out-of-sync' | 'error';
@@ -326,7 +331,10 @@ const buildMergedState = (
       ledger.transactionTombstones,
     ),
     smsDetections: capDetections(
-      reconcileDetections(mergeById(cloud?.smsDetections, current.smsDetections), ledger.transactions),
+      reconcileDetections(
+        mergeSmsDetections(cloud?.smsDetections, current.smsDetections, ledger.transactionTombstones),
+        ledger.transactions,
+      ),
     ),
     settings: {
       ...current.settings,

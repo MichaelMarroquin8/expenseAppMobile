@@ -1,5 +1,5 @@
 import { clampAccountBalance, isInvestmentKind, isReceivableKind, isLiabilityKind } from './accounts';
-import { FinanceAccount, MerchantRule, Transaction, TransactionTombstone } from './models';
+import { FinanceAccount, MerchantRule, SmsDetection, Transaction, TransactionTombstone } from './models';
 import { mergeMerchantRules } from './merchantRules';
 
 const TOMBSTONE_LIMIT = 400;
@@ -113,7 +113,7 @@ const withMovementDelta = (
   };
 };
 
-export type EntityTombstoneKind = 'acc' | 'card' | 'budget' | 'goal' | 'debt' | 'holding';
+export type EntityTombstoneKind = 'acc' | 'card' | 'budget' | 'goal' | 'debt' | 'holding' | 'sms';
 
 export const entityTombstoneId = (kind: EntityTombstoneKind, id: string): string => `${kind}:${id}`;
 
@@ -146,6 +146,78 @@ export const filterOutDeletedEntities = <T extends { id: string; updatedAt?: str
     if (!tomb) return true;
     return timeOf(tomb.deletedAt) < timeOf(entity.updatedAt);
   });
+};
+
+/**
+ * Fusiona detecciones SMS/Wallet entre la nube y el teléfono sin resucitar descartados ni aceptados:
+ * - Un tombstone `sms:<id>` fuerza `discarded`.
+ * - `accepted` y `discarded` siempre ganan sobre `pending`.
+ * - Si ambos están resueltos con distinto estado, gana el `resolvedAt` más reciente (empate: local).
+ * - Si ambos siguen `pending`, gana local para preservar ediciones de categoría/cuenta/cuotas.
+ */
+export const mergeSmsDetections = (
+  cloudList: SmsDetection[] | undefined,
+  localList: SmsDetection[],
+  tombstones: TransactionTombstone[] = [],
+): SmsDetection[] => {
+  const safeCloud = Array.isArray(cloudList) ? cloudList : [];
+  const cloudById = new Map<string, SmsDetection>();
+  const localById = new Map<string, SmsDetection>();
+  for (const item of safeCloud) {
+    if (item && typeof item.id === 'string') cloudById.set(item.id, item);
+  }
+  for (const item of localList) {
+    if (item && typeof item.id === 'string') localById.set(item.id, item);
+  }
+  const tombById = new Map<string, TransactionTombstone>();
+  for (const tomb of tombstones) {
+    if (tomb.id.startsWith('sms:')) {
+      tombById.set(tomb.id.slice(4), tomb);
+    }
+  }
+
+  const ids = new Set([...cloudById.keys(), ...localById.keys()]);
+  const merged: SmsDetection[] = [];
+
+  for (const id of ids) {
+    const cloud = cloudById.get(id);
+    const local = localById.get(id);
+    const tomb = tombById.get(id);
+
+    let chosen: SmsDetection;
+    if (cloud && local) {
+      const cloudResolved = cloud.status !== 'pending';
+      const localResolved = local.status !== 'pending';
+      if (localResolved && !cloudResolved) {
+        chosen = local;
+      } else if (cloudResolved && !localResolved) {
+        chosen = cloud;
+      } else if (localResolved && cloudResolved) {
+        if (local.status === cloud.status) {
+          chosen = timeOf(cloud.resolvedAt) > timeOf(local.resolvedAt) ? cloud : local;
+        } else {
+          chosen = timeOf(cloud.resolvedAt) > timeOf(local.resolvedAt) ? cloud : local;
+        }
+      } else {
+        chosen = local;
+      }
+    } else {
+      chosen = (local ?? cloud)!;
+    }
+
+    if (tomb && chosen.status !== 'accepted') {
+      chosen = {
+        ...chosen,
+        status: 'discarded',
+        duplicate: false,
+        resolvedAt: chosen.resolvedAt ?? tomb.deletedAt,
+      };
+    }
+
+    merged.push(chosen);
+  }
+
+  return merged;
 };
 
 /**

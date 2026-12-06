@@ -86,6 +86,9 @@ export const normalizeReceivableDebt = (debt: ReceivableDebt): ReceivableDebt | 
     payments,
   };
   if (typeof debt.note === 'string' && debt.note.trim()) normalized.note = debt.note.trim();
+  if (typeof debt.sourceTransactionId === 'string' && debt.sourceTransactionId.trim()) {
+    normalized.sourceTransactionId = debt.sourceTransactionId.trim().slice(0, 120);
+  }
   return normalized;
 };
 
@@ -102,6 +105,82 @@ export const sanitizeReceivableDebt = (raw: unknown): ReceivableDebt | null => {
     principal: item.principal,
     lentAt: item.lentAt,
     note: typeof item.note === 'string' ? item.note : undefined,
+    sourceTransactionId:
+      typeof item.sourceTransactionId === 'string' ? item.sourceTransactionId : undefined,
     payments: Array.isArray(item.payments) ? item.payments : [],
   });
+};
+
+export type SplitPreset = 'half' | 'third' | 'quarter' | 'full' | 'custom';
+
+export interface ExpenseSplitSummary {
+  totalShared: number;
+  totalRecovered: number;
+  totalPending: number;
+  /** Parte neta real que te corresponde de este gasto. */
+  yourNetShare: number;
+  /** Monto aún disponible por dividir si agregas otra persona. */
+  remainingSplittable: number;
+  debtCount: number;
+}
+
+export const debtsForTransaction = (
+  debts: ReceivableDebt[],
+  transactionId: string,
+): ReceivableDebt[] =>
+  debts
+    .filter((debt) => debt.sourceTransactionId === transactionId)
+    .sort((left, right) => left.personName.localeCompare(right.personName));
+
+export const summarizeExpenseSplit = (
+  txAmount: number,
+  linkedDebts: ReceivableDebt[],
+): ExpenseSplitSummary => {
+  const safeAmount = Number.isFinite(txAmount) && txAmount > 0 ? txAmount : 0;
+  const totalShared = roundMoney(linkedDebts.reduce((sum, debt) => sum + debt.principal, 0));
+  const totalRecovered = sumPaid(linkedDebts);
+  const totalPending = sumOutstanding(linkedDebts);
+  const yourNetShare = roundMoney(Math.max(0, safeAmount - totalShared));
+  return {
+    totalShared,
+    totalRecovered,
+    totalPending,
+    yourNetShare,
+    remainingSplittable: yourNetShare,
+    debtCount: linkedDebts.length,
+  };
+};
+
+export const computeSplitAmount = (
+  totalAmount: number,
+  preset: SplitPreset,
+  customAmount?: number,
+): number => {
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) return 0;
+  if (preset === 'half') return roundMoney(totalAmount / 2);
+  if (preset === 'third') return roundMoney(totalAmount / 3);
+  if (preset === 'quarter') return roundMoney(totalAmount / 4);
+  if (preset === 'full') return roundMoney(totalAmount);
+  return typeof customAmount === 'number' && Number.isFinite(customAmount) && customAmount > 0
+    ? roundMoney(customAmount)
+    : 0;
+};
+
+/** Nombres frecuentes de personas en Por cobrar, ordenados del más reciente al más antiguo. */
+export const recentPersonNames = (debts: ReceivableDebt[], limit = 8): string[] => {
+  const sorted = [...debts].sort(
+    (left, right) => new Date(right.lentAt).getTime() - new Date(left.lentAt).getTime(),
+  );
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const debt of sorted) {
+    const clean = debt.personName.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(clean);
+    if (names.length >= limit) break;
+  }
+  return names;
 };

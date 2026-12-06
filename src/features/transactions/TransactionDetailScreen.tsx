@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { RouteProp, useRoute } from '@react-navigation/native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
@@ -10,8 +10,15 @@ import { tabularNums } from '../../core/theme/tokens';
 import { formatMoney, formatShortDate } from '../../core/utils/format';
 import { installmentProgress } from '../../domain/installments';
 import { Transaction } from '../../domain/models';
+import {
+  debtOutstanding,
+  debtsForTransaction,
+  isDebtSettled,
+  summarizeExpenseSplit,
+} from '../../domain/receivables';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { QuickAddTransactionModal } from './QuickAddTransactionModal';
+import { SplitExpenseModal } from './SplitExpenseModal';
 
 type DetailRoute = RouteProp<
   { TransactionDetail: { transactionId: string } },
@@ -39,12 +46,22 @@ export function TransactionDetailScreen() {
   const currency = useFinanceStore((state) => state.settings.currency);
   const transactions = useFinanceStore((state) => state.transactions);
   const accounts = useFinanceStore((state) => state.accounts);
+  const receivables = useFinanceStore((state) => state.receivables);
   const categoryIcons = useFinanceStore((state) => state.categoryIcons);
   const deleteTransaction = useFinanceStore((state) => state.deleteTransaction);
   const [editing, setEditing] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const tx = transactions.find((item) => item.id === route.params.transactionId);
+  const linkedDebts = useMemo(
+    () => (tx ? debtsForTransaction(receivables, tx.id) : []),
+    [receivables, tx],
+  );
+  const splitSummary = useMemo(
+    () => (tx ? summarizeExpenseSplit(tx.amount, linkedDebts) : null),
+    [linkedDebts, tx],
+  );
 
   if (!tx) {
     return (
@@ -142,6 +159,139 @@ export function TransactionDetailScreen() {
             </Text>
           </Pressable>
         </PremiumCard>
+
+        {tx.type === 'expense' && splitSummary ? (
+          <View style={styles.splitSection}>
+            <Text style={[styles.splitEyebrow, { color: theme.textMuted }]}>
+              GASTO COMPARTIDO · POR COBRAR
+            </Text>
+            <PremiumCard style={styles.card}>
+              {linkedDebts.length === 0 ? (
+                <View style={styles.splitEmptyRow}>
+                  <View style={[styles.splitIconBadge, { backgroundColor: theme.surface }]}>
+                    <Ionicons name="people-outline" size={18} color={theme.text} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.splitTitle, { color: theme.text }]}>
+                      ¿Alguien te debe parte?
+                    </Text>
+                    <Text style={[styles.splitSub, { color: theme.textMuted }]}>
+                      Divide este gasto y créalo automáticamente en Por cobrar.
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setSplitOpen(true)}
+                    style={({ pressed }) => [
+                      styles.splitCta,
+                      { backgroundColor: theme.text },
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Text style={[styles.splitCtaText, { color: theme.background }]}>Dividir</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.splitMetrics}>
+                    <View style={styles.splitMetricCol}>
+                      <Text style={[styles.splitMetricLabel, { color: theme.textMuted }]}>
+                        Tu parte real
+                      </Text>
+                      <Text style={[styles.splitMetricVal, tabularNums, { color: theme.text }]}>
+                        {formatMoney(splitSummary.yourNetShare, currency)}
+                      </Text>
+                    </View>
+                    <View style={styles.splitMetricCol}>
+                      <Text style={[styles.splitMetricLabel, { color: theme.textMuted }]}>
+                        Dividido
+                      </Text>
+                      <Text style={[styles.splitMetricVal, tabularNums, { color: theme.text }]}>
+                        {formatMoney(splitSummary.totalShared, currency)}
+                      </Text>
+                    </View>
+                    <View style={styles.splitMetricCol}>
+                      <Text style={[styles.splitMetricLabel, { color: theme.textMuted }]}>
+                        Por cobrar
+                      </Text>
+                      <Text
+                        style={[
+                          styles.splitMetricVal,
+                          tabularNums,
+                          {
+                            color:
+                              splitSummary.totalPending > 0 ? theme.warning : theme.success,
+                          },
+                        ]}
+                      >
+                        {formatMoney(splitSummary.totalPending, currency)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={[styles.splitList, { borderTopColor: theme.border }]}>
+                    {linkedDebts.map((debt, index) => {
+                      const settled = isDebtSettled(debt);
+                      const pending = debtOutstanding(debt);
+                      return (
+                        <Pressable
+                          key={debt.id}
+                          onPress={() =>
+                            navigation.navigate('ReceivableDebt', {
+                              accountId: debt.accountId,
+                              debtId: debt.id,
+                            })
+                          }
+                          style={({ pressed }) => [
+                            styles.splitDebtRow,
+                            index > 0 && {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: theme.border,
+                            },
+                            pressed && { opacity: 0.72 },
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.splitPerson, { color: theme.text }]}>
+                              {debt.personName}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.splitDebtStatus,
+                                tabularNums,
+                                { color: settled ? theme.success : theme.textMuted },
+                              ]}
+                            >
+                              {settled
+                                ? `Saldada (${formatMoney(debt.principal, currency)})`
+                                : `Pendiente ${formatMoney(pending, currency)} de ${formatMoney(debt.principal, currency)}`}
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {splitSummary.remainingSplittable > 0.01 ? (
+                    <Pressable
+                      onPress={() => setSplitOpen(true)}
+                      style={({ pressed }) => [
+                        styles.addMoreSplitBtn,
+                        { borderColor: theme.border, backgroundColor: theme.surface },
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <Ionicons name="person-add-outline" size={15} color={theme.text} />
+                      <Text style={[styles.addMoreSplitText, { color: theme.text }]}>
+                        Agregar otra persona
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </PremiumCard>
+          </View>
+        ) : null}
       </ScrollView>
 
       <QuickAddTransactionModal
@@ -149,6 +299,10 @@ export function TransactionDetailScreen() {
         editingTransaction={tx}
         onClose={() => setEditing(false)}
       />
+
+      {tx.type === 'expense' ? (
+        <SplitExpenseModal open={splitOpen} transaction={tx} onClose={() => setSplitOpen(false)} />
+      ) : null}
 
       <ConfirmModal
         open={confirmDeleteOpen}
@@ -208,4 +362,52 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: '#fff', fontWeight: '700' },
   deleteButton: { alignItems: 'center', paddingTop: 12 },
   deleteButtonText: { fontWeight: '700' },
+  splitSection: { marginTop: 14 },
+  splitEyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  splitEmptyRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  splitIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitTitle: { fontSize: 14, fontWeight: '700' },
+  splitSub: { fontSize: 12, marginTop: 2, lineHeight: 16 },
+  splitCta: {
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  splitCtaText: { fontSize: 12.5, fontWeight: '700' },
+  splitMetrics: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  splitMetricCol: { flex: 1 },
+  splitMetricLabel: { fontSize: 11, fontWeight: '500', marginBottom: 2 },
+  splitMetricVal: { fontSize: 14, fontWeight: '700' },
+  splitList: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4 },
+  splitDebtRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+  },
+  splitPerson: { fontSize: 14, fontWeight: '700' },
+  splitDebtStatus: { fontSize: 12, marginTop: 2 },
+  addMoreSplitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  addMoreSplitText: { fontSize: 13, fontWeight: '600' },
 });

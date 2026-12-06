@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
+import { CardStatementCard } from '../../components/CardStatementCard';
 import { InstallmentsSection } from '../../components/InstallmentsSection';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
@@ -36,6 +37,7 @@ import {
   normalizeAccountKind,
 } from '../../domain/accounts';
 import { summarizePositions } from '../../domain/investments';
+import { firstLiquidAccountId } from '../../domain/cardLedger';
 import { FinanceAccount, Transaction } from '../../domain/models';
 import { QuickAddTransactionModal } from '../transactions/QuickAddTransactionModal';
 import { InvestmentLedger } from './InvestmentLedger';
@@ -108,6 +110,8 @@ export function AccountDetailScreen() {
   const adjustInputRef = useRef<TextInput>(null);
   const [composeOpen, setComposeOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payAmount, setPayAmount] = useState<number | undefined>(undefined);
   const [rates, setRates] = useState<Record<string, number> | null>(null);
 
   useEffect(() => {
@@ -157,6 +161,17 @@ export function AccountDetailScreen() {
 
   const investment = account ? isInvestmentKind(account.kind) : false;
   const receivable = account ? isReceivableKind(account.kind) : false;
+  const linkedCreditCard = useMemo(
+    () =>
+      account && normalizeAccountKind(account.kind) === 'credit_card'
+        ? cards.find((item) => item.accountId === account.id && item.cardType === 'credit')
+        : undefined,
+    [account, cards],
+  );
+  const payFromId = useMemo(
+    () => (account ? firstLiquidAccountId(accounts, account.id) : undefined),
+    [account, accounts],
+  );
 
   useEffect(() => {
     if (!investment) return;
@@ -343,12 +358,34 @@ export function AccountDetailScreen() {
 
         {receivable ? <ReceivableLedger account={account} /> : null}
         {investment ? <InvestmentLedger account={account} /> : null}
+        {linkedCreditCard ? (
+          <CardStatementCard
+            card={linkedCreditCard}
+            accounts={accounts}
+            transactions={transactions}
+            currency={currency}
+            onConfigureDates={() =>
+              navigation.navigate('CardForm', {
+                accountId: account.id,
+                cardId: linkedCreditCard.id,
+              })
+            }
+            onPayStatement={
+              payFromId
+                ? (suggestedAmount) => {
+                    setPayAmount(suggestedAmount);
+                    setPayOpen(true);
+                  }
+                : undefined
+            }
+          />
+        ) : null}
         {normalizeAccountKind(account.kind) === 'credit_card' ? (
           <InstallmentsSection
             transactions={transactions}
             currency={currency}
             accountId={account.id}
-            cardId={cards.find((item) => item.accountId === account.id)?.id}
+            cardId={linkedCreditCard?.id}
             onSelectTransaction={(tx) => {
               setEditingTx(tx);
               setComposeOpen(true);
@@ -493,6 +530,17 @@ export function AccountDetailScreen() {
           setEditingTx(null);
         }}
       />
+
+      {linkedCreditCard && payFromId ? (
+        <QuickAddTransactionModal
+          open={payOpen}
+          onClose={() => setPayOpen(false)}
+          initialType="card_payment"
+          presetAccountId={payFromId}
+          presetDestinationAccountId={account.id}
+          presetAmount={payAmount}
+        />
+      ) : null}
 
       <Modal
         visible={adjustOpen}

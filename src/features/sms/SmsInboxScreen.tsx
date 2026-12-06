@@ -28,6 +28,11 @@ import {
   resolveDetectionAccountId,
 } from '../../domain/accounts';
 import { budgetCrossingMessage } from '../../domain/budgets';
+import {
+  INSTALLMENT_PRESETS,
+  isCreditCardAccount,
+  normalizeInstallmentCount,
+} from '../../domain/installments';
 import { matchMerchantRule } from '../../domain/merchantRules';
 import type { SmsDetection } from '../../domain/models';
 import {
@@ -407,6 +412,63 @@ export function SmsInboxScreen() {
                   <Ionicons name="chevron-down" size={12} color={theme.textMuted} />
                 </Pressable>
               </View>
+
+              {/* Selector de cuotas de 1 toque cuando es compra con tarjeta de crédito */}
+              {!isIncome && isCreditCardAccount(resolvedAccountId, accounts, cards) ? (
+                <View style={styles.inboxInstallmentsWrap}>
+                  <View style={styles.inboxInstallmentsHead}>
+                    <Text style={[styles.inboxInstallmentsLabel, { color: theme.textMuted }]}>
+                      Cuotas
+                    </Text>
+                    {item.installmentCount && item.installmentCount >= 2 && item.amount && item.amount > 0 ? (
+                      <Text style={[styles.inboxInstallmentsCalc, tabularNums, { color: theme.text }]}>
+                        {item.installmentCount} × {formatMoney(Math.round((item.amount / item.installmentCount) * 100) / 100, currency)}/mes
+                      </Text>
+                    ) : (
+                      <Text style={[styles.inboxInstallmentsCalc, { color: theme.textMuted }]}>
+                        Contado
+                      </Text>
+                    )}
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.inboxInstallmentsRow}
+                  >
+                    {INSTALLMENT_PRESETS.map((count) => {
+                      const currentCount = normalizeInstallmentCount(item.installmentCount) ?? 1;
+                      const active = currentCount === count;
+                      return (
+                        <Pressable
+                          key={count}
+                          onPress={() =>
+                            updateSmsDetection(item.id, {
+                              installmentCount: count === 1 ? undefined : count,
+                            })
+                          }
+                          style={[
+                            styles.inboxInstallmentPill,
+                            {
+                              borderColor: active ? theme.text : theme.border,
+                              backgroundColor: active ? theme.text : theme.background,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.inboxInstallmentPillText,
+                              tabularNums,
+                              { color: active ? theme.background : theme.textMuted },
+                            ]}
+                          >
+                            {count === 1 ? '1' : `${count}x`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
 
               {/* Editor en línea: Tipo, Comercio, Monto y mensaje original */}
               {isEditing ? (
@@ -1149,5 +1211,37 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
     paddingVertical: 20,
+  },
+  inboxInstallmentsWrap: {
+    marginTop: 8,
+    gap: 6,
+  },
+  inboxInstallmentsHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  inboxInstallmentsLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  inboxInstallmentsCalc: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  inboxInstallmentsRow: {
+    gap: 6,
+  },
+  inboxInstallmentPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+    minWidth: 38,
+    alignItems: 'center',
+  },
+  inboxInstallmentPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

@@ -32,7 +32,7 @@ import {
   sanitizeMerchantRule,
 } from '../domain/merchantRules';
 import type { SanitizedFinanceBackup } from '../domain/exportFinance';
-import { entityTombstoneId, sanitizeTombstone } from '../domain/syncMerge';
+import { entityTombstoneId, isDeletedByTombstone, sanitizeTombstone } from '../domain/syncMerge';
 import { applyMonthlyGoalContributions, catchUpRecurring } from '../domain/automations';
 import { skipMissedPeriodsBefore } from '../domain/recurring';
 import {
@@ -63,6 +63,7 @@ import {
   shouldUpdateNetWorthSnapshot,
   upsertNetWorthSnapshot,
 } from '../domain/netWorthHistory';
+import { normalizeInstallmentCount } from '../domain/installments';
 import {
   debtOutstanding,
   debtsForAccount,
@@ -156,9 +157,18 @@ const mergeDetections = (
   incoming: SmsDetection[],
   existing: SmsDetection[],
   transactions: Transaction[],
+  tombstones: TransactionTombstone[] = [],
 ): SmsDetection[] => {
   const existingMap = new Map(existing.map((item) => [item.id, item]));
   const processedIncoming = incoming.map((item) => {
+    if (isDeletedByTombstone(tombstones, 'sms', item.id)) {
+      return {
+        ...item,
+        status: 'discarded' as const,
+        duplicate: false,
+        resolvedAt: item.resolvedAt ?? new Date().toISOString(),
+      };
+    }
     const prev = existingMap.get(item.id);
     if (!prev) return item;
     // Descartado se queda descartado: el mismo SMS no vuelve a pedir aprobación en cada sync.
@@ -224,6 +234,14 @@ interface FinanceState {
     quotes: Array<{ symbol: string; price: number; currency: string; asOf: string }>,
   ) => void;
   upsertReceivableDebt: (debt: ReceivableDebt) => void;
+  splitExpenseToReceivable: (payload: {
+    transactionId: string;
+    personName: string;
+    amount: number;
+    lentAt: string;
+    note?: string;
+    accountId?: string;
+  }) => void;
   deleteReceivableDebt: (id: string) => void;
   addReceivablePayment: (
     debtId: string,
@@ -257,6 +275,7 @@ interface FinanceState {
         | 'accountCleared'
         | 'direction'
         | 'originalMerchant'
+        | 'installmentCount'
       >
     >,
   ) => void;
@@ -707,6 +726,60 @@ export const useFinanceStore = create<FinanceState>()(
             ),
           };
         }),
+      splitExpenseToReceivable: (payload) =>
+        set((state) => {
+          const cleanName = payload.personName.trim();
+          const amount = roundMoney(payload.amount);
+          if (!cleanName || !(amount > 0)) return state;
+          const nowIso = new Date().toISOString();
+
+          let accounts = state.accounts;
+          let targetAccount = payload.accountId
+            ? accounts.find((item) => item.id === payload.accountId && isReceivableKind(item.kind))
+            : accounts.find((item) => isReceivableKind(item.kind));
+
+          if (!targetAccount) {
+            targetAccount = {
+              id: createId('acc'),
+              name: 'Por cobrar',
+              provider: 'Préstamos',
+              kind: 'receivable',
+              balance: 0,
+              currency: state.settings.currency,
+              color: '#10B981',
+              icon: 'people-outline',
+              updatedAt: nowIso,
+            };
+            accounts = [...accounts, targetAccount];
+          }
+
+          const debt = normalizeReceivableDebt({
+            id: createId('debt'),
+            accountId: targetAccount.id,
+            personName: cleanName,
+            principal: amount,
+            lentAt: payload.lentAt || nowIso,
+            note: payload.note?.trim() || undefined,
+            sourceTransactionId: payload.transactionId,
+            payments: [],
+          });
+          if (!debt) return state;
+
+          const previous = debtsForAccount(state.receivables, targetAccount.id);
+          const next = [...previous, debt];
+
+          return {
+            accounts: syncReceivableAccounts(accounts, targetAccount.id, previous, next),
+            receivables: [
+              ...state.receivables.filter((item) => item.accountId !== targetAccount!.id),
+              ...next,
+            ],
+            transactionTombstones: removeTombstone(
+              state.transactionTombstones,
+              entityTombstoneId('debt', debt.id),
+            ),
+          };
+        }),
       deleteReceivableDebt: (id) =>
         set((state) => {
           const debt = state.receivables.find((item) => item.id === id);
@@ -950,7 +1023,12 @@ export const useFinanceStore = create<FinanceState>()(
 
           if (detections.length === 0) return state;
           return {
-            smsDetections: mergeDetections(detections, state.smsDetections, state.transactions),
+            smsDetections: mergeDetections(
+              detections,
+              state.smsDetections,
+              state.transactions,
+              state.transactionTombstones,
+            ),
           };
         }),
       processNotificationBatch: (notifications) =>
@@ -981,7 +1059,12 @@ export const useFinanceStore = create<FinanceState>()(
 
           if (detections.length === 0) return state;
           return {
-            smsDetections: mergeDetections(detections, state.smsDetections, state.transactions),
+            smsDetections: mergeDetections(
+              detections,
+              state.smsDetections,
+              state.transactions,
+              state.transactionTombstones,
+            ),
           };
         }),
       updateSmsDetection: (detectionId, payload) =>
@@ -1092,6 +1175,11 @@ export const useFinanceStore = create<FinanceState>()(
             merchant: detection.merchant?.trim() || 'Comercio detectado',
             occurredAt: detection.occurredAt ?? new Date().toISOString(),
             recurring: false,
+            installmentCount:
+              kind === 'expense' &&
+              (normalizedAccountKind === 'credit_card' || linkedCard?.cardType === 'credit')
+                ? normalizeInstallmentCount(detection.installmentCount)
+                : undefined,
             source: fromNotification ? 'notification' : 'sms',
             detectionId: detection.id,
             updatedAt,
@@ -1124,7 +1212,9 @@ export const useFinanceStore = create<FinanceState>()(
             accounts: applyAccountMovement(state.accounts, transaction, 'apply'),
             smsDetections: reconcileDetections(
               state.smsDetections.map((item) =>
-                item.id === detectionId ? { ...item, status: 'accepted' as const, duplicate: false } : item,
+                item.id === detectionId
+                  ? { ...item, status: 'accepted' as const, duplicate: false, resolvedAt: updatedAt }
+                  : item,
               ),
               nextTransactions,
             ),
@@ -1132,15 +1222,23 @@ export const useFinanceStore = create<FinanceState>()(
         }),
       discardSms: (detectionId) =>
         set((state) => {
+          const nowIso = new Date().toISOString();
           const target = state.smsDetections.find((item) => item.id === detectionId);
+          const discardedIds: string[] = [entityTombstoneId('sms', detectionId)];
           const next = state.smsDetections.map((item) => {
-            if (item.id === detectionId) return { ...item, status: 'discarded' as const, duplicate: false };
+            if (item.id === detectionId) {
+              return { ...item, status: 'discarded' as const, duplicate: false, resolvedAt: nowIso };
+            }
             if (target && item.status === 'pending' && isSameAmountAndInstant(item, target)) {
-              return { ...item, status: 'discarded' as const, duplicate: false };
+              discardedIds.push(entityTombstoneId('sms', item.id));
+              return { ...item, status: 'discarded' as const, duplicate: false, resolvedAt: nowIso };
             }
             return item;
           });
-          return { smsDetections: reconcileDetections(next, state.transactions) };
+          return {
+            smsDetections: reconcileDetections(next, state.transactions),
+            transactionTombstones: addTombstones(state.transactionTombstones, discardedIds, nowIso),
+          };
         }),
       updateSettings: (partial) =>
         set((state) => {

@@ -83,6 +83,7 @@ const FILTER_OPTIONS: ReadonlyArray<{ id: MovementFilter; label: string }> = [
 interface TransactionRowProps {
   tx: Transaction;
   accountName: string | undefined;
+  isShared: boolean;
   currency: string;
   theme: Theme;
   isFirst: boolean;
@@ -96,6 +97,7 @@ interface TransactionRowProps {
 const TransactionRow = memo(function TransactionRow({
   tx,
   accountName,
+  isShared,
   currency,
   theme,
   isFirst,
@@ -132,6 +134,7 @@ const TransactionRow = memo(function TransactionRow({
             {tx.category} · {formatShortDate(tx.occurredAt)}
             {accountName ? ` · ${accountName}` : ''}
             {tx.installmentCount && tx.installmentCount >= 2 ? ` · ${tx.installmentCount} cuotas` : ''}
+            {isShared ? ' · Compartido' : ''}
             {tx.originalCurrency && tx.originalAmount != null && tx.originalCurrency !== tx.currency
               ? ` · ${formatMoney(tx.originalAmount, tx.originalCurrency)}`
               : ''}
@@ -151,16 +154,24 @@ export function TransactionsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useAppNavigation();
 
-  const { currency, transactions, accounts, cards, holdings, deleteTransaction } = useFinanceStore(
+  const { currency, transactions, accounts, cards, holdings, receivables, deleteTransaction } = useFinanceStore(
     useShallow((state) => ({
       currency: state.settings.currency,
       transactions: state.transactions,
       accounts: state.accounts,
       cards: state.cards,
       holdings: state.holdings,
+      receivables: state.receivables,
       deleteTransaction: state.deleteTransaction,
     })),
   );
+  const sharedTxIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const debt of receivables) {
+      if (debt.sourceTransactionId) ids.add(debt.sourceTransactionId);
+    }
+    return ids;
+  }, [receivables]);
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
@@ -364,6 +375,7 @@ export function TransactionsScreen() {
       <TransactionRow
         tx={item}
         accountName={item.accountId ? accountNamesById.get(item.accountId) : undefined}
+        isShared={sharedTxIds.has(item.id)}
         currency={currency}
         theme={theme}
         isFirst={index === 0}
@@ -374,7 +386,7 @@ export function TransactionsScreen() {
         onDelete={handleDelete}
       />
     ),
-    [accountNamesById, currency, handleDelete, handleEdit, handleOpenDetail, handleRowOpened, theme],
+    [accountNamesById, currency, handleDelete, handleEdit, handleOpenDetail, handleRowOpened, sharedTxIds, theme],
   );
 
   const listHeader = (

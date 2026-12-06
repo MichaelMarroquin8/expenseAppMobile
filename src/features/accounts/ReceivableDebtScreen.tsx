@@ -41,6 +41,7 @@ export function ReceivableDebtScreen() {
 
   const accounts = useFinanceStore((state) => state.accounts);
   const receivables = useFinanceStore((state) => state.receivables);
+  const transactions = useFinanceStore((state) => state.transactions);
   const upsertReceivableDebt = useFinanceStore((state) => state.upsertReceivableDebt);
   const deleteReceivableDebt = useFinanceStore((state) => state.deleteReceivableDebt);
   const addReceivablePayment = useFinanceStore((state) => state.addReceivablePayment);
@@ -48,6 +49,9 @@ export function ReceivableDebtScreen() {
 
   const account = accounts.find((item) => item.id === accountId);
   const debt = receivables.find((item) => item.id === debtId && item.accountId === accountId);
+  const sourceTx = debt?.sourceTransactionId
+    ? transactions.find((tx) => tx.id === debt.sourceTransactionId)
+    : undefined;
   const currency = account?.currency ?? 'COP';
 
   const [personName, setPersonName] = useState(debt?.personName ?? '');
@@ -148,6 +152,7 @@ export function ReceivableDebtScreen() {
       principal,
       lentAt,
       note: note.trim() || undefined,
+      sourceTransactionId: debt?.sourceTransactionId,
       payments: debt?.payments ?? [],
     };
     upsertReceivableDebt(next);
@@ -220,6 +225,22 @@ export function ReceivableDebtScreen() {
             <Text style={[styles.heroMeta, { color: theme.textMuted }]}>
               Prestado {formatMoney(debt.principal, currency)} · Abonado {formatMoney(paid, currency)}
             </Text>
+            {sourceTx ? (
+              <Pressable
+                onPress={() => navigation.navigate('TransactionDetail', { transactionId: sourceTx.id })}
+                style={({ pressed }) => [
+                  styles.sourceLink,
+                  { borderColor: theme.border, backgroundColor: theme.surface },
+                  pressed && { opacity: 0.75 },
+                ]}
+              >
+                <Ionicons name="receipt-outline" size={14} color={theme.textMuted} />
+                <Text style={[styles.sourceLinkText, { color: theme.text }]} numberOfLines={1}>
+                  Gasto compartido: {sourceTx.merchant} ({formatMoney(sourceTx.amount, currency)})
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.textMuted} />
+              </Pressable>
+            ) : null}
           </PremiumCard>
         ) : (
           <Text style={[styles.intro, { color: theme.textMuted }]}>
@@ -455,4 +476,15 @@ const styles = StyleSheet.create({
   eventTitle: { fontSize: 14, fontWeight: '800' },
   eventDate: { fontSize: 12, marginTop: 2 },
   eventAmount: { fontSize: 13, fontWeight: '800' },
+  sourceLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  sourceLinkText: { flex: 1, fontSize: 12.5, fontWeight: '600' },
 });

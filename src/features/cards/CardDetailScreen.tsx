@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConfirmModal, PremiumCard, Screen } from '../../components/ui';
+import { CardStatementCard } from '../../components/CardStatementCard';
 import { InstallmentsSection } from '../../components/InstallmentsSection';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
@@ -32,6 +33,7 @@ export function CardDetailScreen() {
   const deleteCard = useFinanceStore((state) => state.deleteCard);
   const deleteAccount = useFinanceStore((state) => state.deleteAccount);
   const [payOpen, setPayOpen] = useState(false);
+  const [payAmount, setPayAmount] = useState<number | undefined>(undefined);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const card = cards.find((item) => item.id === route.params.cardId);
@@ -165,12 +167,33 @@ export function CardDetailScreen() {
                 { backgroundColor: theme.text },
                 pressed && { opacity: 0.85 },
               ]}
-              onPress={() => setPayOpen(true)}
+              onPress={() => {
+                setPayAmount(debt);
+                setPayOpen(true);
+              }}
             >
               <Text style={[styles.payButtonText, { color: theme.background }]}>Registrar pago</Text>
             </Pressable>
           ) : null}
         </PremiumCard>
+
+        {card.cardType === 'credit' ? (
+          <CardStatementCard
+            card={card}
+            accounts={accounts}
+            transactions={transactions}
+            currency={currency}
+            onConfigureDates={() => navigation.navigate('CardForm', { cardId: card.id })}
+            onPayStatement={
+              canPay
+                ? (suggestedAmount) => {
+                    setPayAmount(suggestedAmount);
+                    setPayOpen(true);
+                  }
+                : undefined
+            }
+          />
+        ) : null}
 
         {card.cardType === 'credit' ? (
           <InstallmentsSection
@@ -257,7 +280,7 @@ export function CardDetailScreen() {
           initialType="card_payment"
           presetAccountId={payFromId}
           presetDestinationAccountId={card.accountId}
-          presetAmount={debt}
+          presetAmount={payAmount ?? debt}
         />
       ) : null}
 

@@ -154,6 +154,8 @@ export interface ReceivableDebt {
   /** Fecha del préstamo (ISO). */
   lentAt: string;
   note?: string;
+  /** ID del gasto compartido que originó esta deuda (cuando se dividió desde un movimiento). */
+  sourceTransactionId?: string;
   payments: ReceivablePayment[];
 }
 
@@ -200,8 +202,12 @@ export interface SmsDetection {
   categoryEdited?: boolean;
   /** Comercio original detectado por el banco antes de renombrarlo manualmente. */
   originalMerchant?: string;
+  /** Número de cuotas elegido desde el Inbox para compras con tarjeta de crédito. */
+  installmentCount?: number;
   cardId?: string;
   status: 'pending' | 'accepted' | 'discarded';
+  /** Fecha ISO en la que se confirmó o descartó, usada para fusión nube y orden del historial. */
+  resolvedAt?: string;
   duplicate: boolean;
 }
 
