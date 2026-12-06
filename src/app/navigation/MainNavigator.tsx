@@ -29,6 +29,8 @@ import { InvestmentHoldingScreen } from '../../features/accounts/InvestmentHoldi
 import { CategoriesScreen } from '../../features/categories';
 import { MerchantRulesScreen } from '../../features/merchants/MerchantRulesScreen';
 import { RecurringScreen } from '../../features/recurring/RecurringScreen';
+import { AiSettingsScreen } from '../../features/ai/AiSettingsScreen';
+import { AiAnalystScreen } from '../../features/ai/AiAnalystScreen';
 import { CurrencySelectScreen } from '../../features/settings/CurrencySelectScreen';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { QuickAddTransactionModal } from '../../features/transactions/QuickAddTransactionModal';
@@ -272,6 +274,8 @@ export function MainNavigator() {
         <Stack.Screen name="MerchantRules" component={MerchantRulesScreen} options={{ title: 'Comercios' }} />
         <Stack.Screen name="Budgets" component={BudgetsScreen} options={{ title: 'Presupuestos' }} />
         <Stack.Screen name="Recurring" component={RecurringScreen} options={{ title: 'Recurrentes y fijos' }} />
+        <Stack.Screen name="AiSettings" component={AiSettingsScreen} options={{ title: 'Inteligencia Artificial' }} />
+        <Stack.Screen name="AiAnalyst" component={AiAnalystScreen} options={{ title: 'Analista IA' }} />
         <Stack.Screen
           name="CurrencySelect"
           component={CurrencySelectScreen}

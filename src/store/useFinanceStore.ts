@@ -70,6 +70,7 @@ import {
   DEFAULT_ENABLED_BANK_SOURCE_IDS,
   DEFAULT_NOTIFICATION_PACKAGES,
   mergeWatchedPackages,
+  mergeWatchedShortCodes,
   resolveBankSources,
 } from '../domain/bankSources';
 
@@ -913,7 +914,7 @@ export const useFinanceStore = create<FinanceState>()(
           const detections: SmsDetection[] = [];
           for (const input of messages) {
             if (!isTransactionalSms(input.message)) continue;
-            const parsed = parseSms(input);
+            const parsed = parseSms(input, state.settings.bankSmsShortCodes);
             if (!parsed.amount || parsed.amount <= 0) continue;
             const card = parsed.accountLast4
               ? undefined
@@ -1136,7 +1137,12 @@ export const useFinanceStore = create<FinanceState>()(
           if (partial.enabledBankSourceIds) {
             const resolved = resolveBankSources(partial.enabledBankSourceIds);
             next.enabledBankSourceIds = resolved.enabledIds;
-            if (!partial.bankSmsShortCodes) next.bankSmsShortCodes = resolved.shortCodes;
+            if (!partial.bankSmsShortCodes) {
+              next.bankSmsShortCodes = mergeWatchedShortCodes(
+                resolved.enabledIds,
+                state.settings.bankSmsShortCodes,
+              );
+            }
             if (!partial.notificationPackages) next.notificationPackages = resolved.packages;
           }
           return { settings: next };

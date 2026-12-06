@@ -27,6 +27,8 @@ export type RootStackParamList = {
   MerchantRules: undefined;
   Budgets: undefined;
   Recurring: undefined;
+  AiSettings: undefined;
+  AiAnalyst: { monthKey?: string } | undefined;
   CurrencySelect: undefined;
   TransactionDetail: { transactionId: string };
   CategoryPeriod: {

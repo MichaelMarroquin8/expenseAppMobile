@@ -79,6 +79,30 @@ export const resolveBankSources = (
   };
 };
 
+export const normalizeShortCode = (raw: string): string =>
+  raw.trim().replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+
+/**
+ * Códigos cortos SMS a escuchar: los de los bancos activos más los códigos
+ * personalizados que el usuario agregó manualmente (no los borra al activar/desactivar otro banco).
+ */
+export const mergeWatchedShortCodes = (
+  enabledIds: string[] | undefined,
+  persistedShortCodes: unknown,
+): string[] => {
+  const resolved = resolveBankSources(enabledIds);
+  const knownPresetCodes = new Set(
+    BANK_SOURCE_PRESETS.flatMap((preset) => preset.shortCodes).map(normalizeShortCode),
+  );
+  const extras = Array.isArray(persistedShortCodes)
+    ? persistedShortCodes
+        .filter((code): code is string => typeof code === 'string')
+        .map(normalizeShortCode)
+        .filter((code) => code.length >= 2 && !knownPresetCodes.has(code))
+    : [];
+  return [...new Set([...resolved.shortCodes.map(normalizeShortCode), ...extras])];
+};
+
 /**
  * Paquetes a escuchar: los de las fuentes activas, más extras que no sean un banco conocido.
  * Así un ajuste guardado antes de agregar Nu o Nequi no se queda solo con Wallet.

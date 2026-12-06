@@ -335,10 +335,19 @@ export function CaptureBridgeProvider({ children }: { children: React.ReactNode 
   const resumeRef = useRef(resumeGrantedCapture);
   resumeRef.current = resumeGrantedCapture;
 
+  const prevShortCodesKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!settingsReady) return;
     syncNativeSmsShortCodes(bankSmsShortCodes).catch(() => undefined);
     syncNativeNotificationPackages(notificationPackages).catch(() => undefined);
+
+    const key = bankSmsShortCodes.join('|');
+    if (prevShortCodesKeyRef.current !== null && prevShortCodesKeyRef.current !== key) {
+      // Al cambiar códigos cortos, reiniciar la ventana de lectura para capturar SMS recientes del nuevo código.
+      smsSinceRef.current = undefined;
+    }
+    prevShortCodesKeyRef.current = key;
   }, [settingsReady, bankSmsShortCodes, notificationPackages]);
 
   useEffect(() => {

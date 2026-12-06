@@ -484,6 +484,31 @@ export function InsightsScreen() {
           ) : null}
         </PremiumCard>
 
+        {/* Acceso directo al Analista IA para el mes seleccionado */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Analizar ${activeTrendPoint.fullLabel} con IA`}
+          onPress={() => navigation.navigate('AiAnalyst', { monthKey: activeTrendPoint.monthKey })}
+          style={({ pressed }) => [
+            styles.aiCallout,
+            { backgroundColor: theme.card, borderColor: theme.border },
+            pressed && styles.pressedSoft,
+          ]}
+        >
+          <View style={[styles.aiBadge, { backgroundColor: `${theme.primary}1C` }]}>
+            <Ionicons name="sparkles" size={16} color={theme.primary} />
+          </View>
+          <View style={styles.aiCopy}>
+            <Text style={[styles.aiTitle, { color: theme.text }]} numberOfLines={1}>
+              Analizar {activeTrendPoint.fullLabel} con IA
+            </Text>
+            <Text style={[styles.aiSub, { color: theme.textMuted }]} numberOfLines={1}>
+              Gastos hormiga, picos ocultos y consejos personalizados
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+        </Pressable>
+
         {/* Controles de distribución */}
         <Text style={[styles.kicker, { color: theme.textMuted, marginTop: 6 }]}>DISTRIBUCIÓN</Text>
         <View style={styles.controlsRow}>
@@ -1069,6 +1094,34 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
+  },
+  aiCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+  },
+  aiBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiCopy: {
+    flex: 1,
+  },
+  aiTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  aiSub: {
+    fontSize: 12,
+    marginTop: 1,
   },
   pressedSoft: {
     opacity: 0.78,

@@ -79,10 +79,17 @@ const normalizeSender = (sender?: string): string | undefined => sender?.trim() 
 const getSenderCode = (sender?: string): string | undefined =>
   sender?.replace(/[^\w]/g, '').toUpperCase() || undefined;
 
-const isTrustedSender = (sender?: string): boolean => {
+const isTrustedSender = (sender?: string, extraTrustedCodes?: string[]): boolean => {
   const normalized = getSenderCode(sender);
   if (!normalized) return false;
   if (TRUSTED_SHORT_CODE_SET.has(normalized)) return true;
+  if (extraTrustedCodes && extraTrustedCodes.length > 0) {
+    const matchedCustom = extraTrustedCodes.some((code) => {
+      const clean = code.replace(/[^\w]/g, '').toUpperCase();
+      return clean.length >= 2 && (normalized === clean || normalized.endsWith(clean));
+    });
+    if (matchedCustom) return true;
+  }
   if (BANCOLOMBIA_EMAIL_PATTERN.test(sender ?? '')) return true;
   return false;
 };
@@ -278,7 +285,10 @@ const parseAccountOutgoing = (
   };
 };
 
-export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'duplicate' | 'cardId'> => {
+export const parseSms = (
+  input: SmsRawInput,
+  trustedShortCodes?: string[],
+): Omit<SmsDetection, 'status' | 'duplicate' | 'cardId'> => {
   const sender = normalizeSender(input.sender);
   const channel = input.channel ?? 'sms';
   const rawMessage = extractRelevantText({ ...input, sender, channel });
@@ -301,7 +311,7 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
       sender,
       channel,
       direction: 'out',
-      trustedSource: isTrustedSender(sender),
+      trustedSource: isTrustedSender(sender, trustedShortCodes),
       rawMessage,
       bank: bankMatch,
       amount: outgoing.amount,
@@ -327,7 +337,7 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
     sender,
     channel,
     direction,
-    trustedSource: isTrustedSender(sender),
+    trustedSource: isTrustedSender(sender, trustedShortCodes),
     rawMessage,
     bank: bankMatch,
     amount: normalizedAmount,

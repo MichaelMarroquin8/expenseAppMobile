@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
@@ -9,7 +10,11 @@ import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../co
 import { findCurrency, formatCurrencyLabel } from '../../core/constants/currencies';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
-import { BANK_SOURCE_PRESETS } from '../../domain/bankSources';
+import {
+  BANK_SOURCE_PRESETS,
+  normalizeShortCode,
+  resolveBankSources,
+} from '../../domain/bankSources';
 import {
   backupToJson,
   type BackupParseResult,
@@ -18,6 +23,7 @@ import {
 } from '../../domain/exportFinance';
 import { AuthForm } from '../auth/AuthScreen';
 import { useAuth } from '../auth/AuthProvider';
+import { type AiConfigState, getAiProviderMeta, loadAiConfig } from '../ai/aiConfigStore';
 import { clearNativeRejectionLog } from '../sms/androidNotificationAuto';
 import { useCaptureBridge } from '../sms/CaptureBridgeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
@@ -65,6 +71,66 @@ export function SettingsScreen() {
   const [importRaw, setImportRaw] = useState('');
   const [importResult, setImportResult] = useState<BackupParseResult | null>(null);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [aiConfig, setAiConfig] = useState<AiConfigState | null>(null);
+  const [newShortCode, setNewShortCode] = useState('');
+  const [shortCodeError, setShortCodeError] = useState<string | null>(null);
+
+  const handleAddShortCode = () => {
+    const clean = normalizeShortCode(newShortCode);
+    if (clean.length < 2) {
+      setShortCodeError('Escribe al menos 2 letras o números (ej. 85540 o 89123).');
+      return;
+    }
+    if (settings.bankSmsShortCodes.some((code) => normalizeShortCode(code) === clean)) {
+      setShortCodeError(`El código ${clean} ya está en la lista.`);
+      return;
+    }
+    setShortCodeError(null);
+    updateSettings({ bankSmsShortCodes: [...settings.bankSmsShortCodes, clean] });
+    setNewShortCode('');
+    if (bridge.smsEnabled) {
+      setTimeout(() => {
+        void bridge.runSmsSync();
+      }, 250);
+    }
+  };
+
+  const handleRemoveShortCode = (target: string) => {
+    const next = settings.bankSmsShortCodes.filter((code) => code !== target);
+    if (next.length === 0) {
+      Alert.alert(
+        'Mínimo un código',
+        'Mantén al menos un remitente SMS activo o usa "Restaurar predeterminados".',
+      );
+      return;
+    }
+    setShortCodeError(null);
+    updateSettings({ bankSmsShortCodes: next });
+  };
+
+  const handleResetShortCodes = () => {
+    const resolved = resolveBankSources(settings.enabledBankSourceIds);
+    setShortCodeError(null);
+    updateSettings({ bankSmsShortCodes: resolved.shortCodes });
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void loadAiConfig().then((loaded) => {
+        if (active) setAiConfig(loaded);
+      });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  const aiStatusLabel = aiConfig
+    ? aiConfig.hasKey[aiConfig.provider]
+      ? `${getAiProviderMeta(aiConfig.provider).label} · activa`
+      : `${getAiProviderMeta(aiConfig.provider).label} · sin API key`
+    : 'Configurar Gemini, OpenAI o Claude';
 
   const resetImportModal = () => {
     setImportOpen(false);
@@ -189,6 +255,53 @@ export function SettingsScreen() {
               <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
             </Pressable>
           ))}
+        </PremiumCard>
+
+        <Text style={[styles.groupLabel, { color: theme.textMuted }]}>INTELIGENCIA ARTIFICIAL</Text>
+        <PremiumCard style={styles.flushCard}>
+          <Pressable
+            android_ripple={null}
+            style={({ pressed }) => [styles.navRow, pressed && styles.pressedSoft]}
+            onPress={() => navigation.navigate('AiAnalyst')}
+          >
+            <View style={styles.navLeft}>
+              <Ionicons name="sparkles-outline" size={18} color={theme.primary} />
+              <View style={styles.navText}>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Analista financiero IA</Text>
+                <Text style={[styles.note, { color: theme.textMuted }]}>
+                  Diagnóstico del mes, gastos hormiga y preguntas
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <Pressable
+            android_ripple={null}
+            style={({ pressed }) => [styles.navRow, pressed && styles.pressedSoft]}
+            onPress={() => navigation.navigate('AiSettings')}
+          >
+            <View style={styles.navLeft}>
+              <Ionicons name="key-outline" size={18} color={theme.textMuted} />
+              <View style={styles.navText}>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Proveedor y API Key</Text>
+                <Text
+                  style={[
+                    styles.note,
+                    {
+                      color:
+                        aiConfig && aiConfig.hasKey[aiConfig.provider]
+                          ? theme.success
+                          : theme.textMuted,
+                    },
+                  ]}
+                >
+                  {aiStatusLabel}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+          </Pressable>
         </PremiumCard>
 
         <Text style={[styles.groupLabel, { color: theme.textMuted }]}>CUENTA Y NUBE</Text>
@@ -490,6 +603,75 @@ export function SettingsScreen() {
               ) : null}
               {bridge.smsError ? (
                 <Text style={[styles.note, { color: theme.warning }]}>{bridge.smsError}</Text>
+              ) : null}
+
+              <View style={[styles.cardDivider, { backgroundColor: theme.border, marginTop: 12 }]} />
+
+              <View style={styles.shortCodesHeader}>
+                <Text style={[styles.rowTitle, { color: theme.text }]}>Códigos cortos SMS</Text>
+                <Pressable hitSlop={8} onPress={handleResetShortCodes}>
+                  <Text style={[styles.resetCodesLink, { color: theme.primary }]}>
+                    Restaurar
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={[styles.note, { color: theme.textMuted, marginBottom: 10 }]}>
+                Agrega o quita remitentes cuando tu banco rote de número (ej. 85540, 89123 o BANCOLOMBIA).
+              </Text>
+
+              <View style={styles.row}>
+                {settings.bankSmsShortCodes.map((code) => (
+                  <Pressable
+                    key={code}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Eliminar código ${code}`}
+                    onPress={() => handleRemoveShortCode(code)}
+                    style={({ pressed }) => [
+                      styles.codeChip,
+                      { borderColor: theme.border, backgroundColor: theme.background },
+                      pressed && styles.pressedSoft,
+                    ]}
+                  >
+                    <Text style={[styles.codeChipText, tabularNums, { color: theme.text }]}>
+                      {code}
+                    </Text>
+                    <Ionicons name="close" size={13} color={theme.textMuted} />
+                  </Pressable>
+                ))}
+              </View>
+
+              <View style={styles.addCodeRow}>
+                <Field
+                  value={newShortCode}
+                  onChangeText={(value) => {
+                    setNewShortCode(value);
+                    if (shortCodeError) setShortCodeError(null);
+                  }}
+                  onSubmitEditing={handleAddShortCode}
+                  returnKeyType="done"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  placeholder="Ej. 89123 o BANCOLOMBIA"
+                  style={[
+                    styles.addCodeInput,
+                    { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
+                  ]}
+                />
+                <Pressable
+                  onPress={handleAddShortCode}
+                  style={({ pressed }) => [
+                    styles.addCodeBtn,
+                    { backgroundColor: theme.text },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.addCodeBtnText, { color: theme.background }]}>Agregar</Text>
+                </Pressable>
+              </View>
+              {shortCodeError ? (
+                <Text style={[styles.note, { color: theme.danger, marginTop: 6 }]}>
+                  {shortCodeError}
+                </Text>
               ) : null}
 
               {!bridge.notifAvailable && !bridge.smsAvailable ? (
@@ -977,6 +1159,54 @@ const styles = StyleSheet.create({
   textActionLabel: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  shortCodesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  resetCodesLink: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  codeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  codeChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  addCodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  addCodeInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+  },
+  addCodeBtn: {
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addCodeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.76,
