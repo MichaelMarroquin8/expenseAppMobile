@@ -1,5 +1,6 @@
 import { sanitizeInvestmentHolding } from './investments';
 import { sanitizeMerchantRule } from './merchantRules';
+import { sanitizeNetWorthSnapshot } from './netWorthHistory';
 import type {
   AccountKind,
   AppSettings,
@@ -9,6 +10,7 @@ import type {
   FinanceAccount,
   InvestmentHolding,
   MerchantRule,
+  NetWorthSnapshot,
   PaymentCard,
   ReceivableDebt,
   SavingsGoal,
@@ -78,6 +80,7 @@ export type FinanceBackup = {
   goals: SavingsGoal[];
   cards: PaymentCard[];
   merchantRules?: MerchantRule[];
+  netWorthSnapshots?: NetWorthSnapshot[];
   transactions: Transaction[];
   settings: Partial<AppSettings>;
 };
@@ -108,6 +111,7 @@ export interface SanitizedFinanceBackup {
   goals: SavingsGoal[];
   cards: PaymentCard[];
   merchantRules: MerchantRule[];
+  netWorthSnapshots: NetWorthSnapshot[];
   transactions: Transaction[];
   settings: PortableSettingsPatch;
 }
@@ -403,6 +407,7 @@ export const parseAndValidateBackup = (rawText: string): BackupParseResult => {
   const receivablesRes = sanitizeArray(parsed.receivables, 2000, sanitizeReceivableDebt);
   const holdingsRes = sanitizeArray(parsed.holdings, 2000, sanitizeInvestmentHolding);
   const merchantRulesRes = sanitizeArray(parsed.merchantRules, 200, sanitizeMerchantRule);
+  const netWorthSnapshotsRes = sanitizeArray(parsed.netWorthSnapshots, 120, sanitizeNetWorthSnapshot);
 
   const transactionCategories = Array.isArray(parsed.transactionCategories)
     ? [
@@ -441,7 +446,8 @@ export const parseAndValidateBackup = (rawText: string): BackupParseResult => {
     cardsRes.skipped +
     receivablesRes.skipped +
     holdingsRes.skipped +
-    merchantRulesRes.skipped;
+    merchantRulesRes.skipped +
+    netWorthSnapshotsRes.skipped;
 
   const exportedAt =
     typeof parsed.exportedAt === 'string' && !Number.isNaN(Date.parse(parsed.exportedAt))
@@ -464,6 +470,7 @@ export const parseAndValidateBackup = (rawText: string): BackupParseResult => {
       goals: goalsRes.items,
       cards: cardsRes.items,
       merchantRules: merchantRulesRes.items,
+      netWorthSnapshots: netWorthSnapshotsRes.items.sort((a, b) => a.monthKey.localeCompare(b.monthKey)),
       transactions: transactionsRes.items,
       settings: sanitizePortableSettings(parsed.settings),
     },

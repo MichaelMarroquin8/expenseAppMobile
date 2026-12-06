@@ -34,6 +34,7 @@ export function DashboardScreen() {
     remindersEnabled,
     balancesHidden,
     updateSettings,
+    recordNetWorthSnapshot,
     currency,
   } = useFinanceStore(
     useShallow((state) => ({
@@ -47,6 +48,7 @@ export function DashboardScreen() {
       remindersEnabled: state.settings.remindersEnabled,
       balancesHidden: state.settings.balancesHidden,
       updateSettings: state.updateSettings,
+      recordNetWorthSnapshot: state.recordNetWorthSnapshot,
       currency: state.settings.currency,
     })),
   );
@@ -95,6 +97,28 @@ export function DashboardScreen() {
     recurringOverview.activeIncomeCount > 0 ||
     recurringOverview.pausedCount > 0;
   const currentMonth = monthKey();
+  useEffect(() => {
+    if (accounts.length === 0 || netWorth.partial) return;
+    recordNetWorthSnapshot({
+      monthKey: currentMonth,
+      assets: netWorth.assets,
+      liabilities: netWorth.liabilities,
+      liquid: netWorth.liquid,
+      net: netWorth.net,
+      currency,
+      capturedAt: new Date().toISOString(),
+    });
+  }, [
+    accounts.length,
+    currency,
+    currentMonth,
+    netWorth.assets,
+    netWorth.liabilities,
+    netWorth.liquid,
+    netWorth.net,
+    netWorth.partial,
+    recordNetWorthSnapshot,
+  ]);
   const monthBudgets = useMemo(
     () => budgetSnapshots(budgets, transactions, currentMonth),
     [budgets, currentMonth, transactions],

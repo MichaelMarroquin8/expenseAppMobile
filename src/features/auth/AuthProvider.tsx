@@ -25,11 +25,13 @@ import { absorbLegacyPositions, sanitizeInvestmentHolding } from '../../domain/i
 import {
   InvestmentHolding,
   MerchantRule,
+  NetWorthSnapshot,
   ReceivableDebt,
   Transaction,
   TransactionTombstone,
 } from '../../domain/models';
 import { sanitizeMerchantRule } from '../../domain/merchantRules';
+import { mergeNetWorthSnapshots, sanitizeNetWorthSnapshot } from '../../domain/netWorthHistory';
 import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
 import { filterOutDeletedEntities, reconcileSharedLedger, sanitizeTombstone } from '../../domain/syncMerge';
@@ -125,6 +127,7 @@ const extractSnapshot = (): FinanceCloudSnapshot => {
     smsDetections: state.smsDetections,
     merchantRules: state.merchantRules,
     transactionTombstones: state.transactionTombstones,
+    netWorthSnapshots: state.netWorthSnapshots,
     settings: state.settings,
   };
 };
@@ -183,6 +186,9 @@ const snapshotsMatch = (cloud: StoredFinanceSnapshot | null, local: FinanceCloud
       smsDetections: sortById(snapshot.smsDetections),
       merchantRules: sortById(snapshot.merchantRules),
       transactionTombstones: sortById(snapshot.transactionTombstones),
+      netWorthSnapshots: [...(Array.isArray(snapshot.netWorthSnapshots) ? snapshot.netWorthSnapshots : [])]
+        .filter((item): item is NetWorthSnapshot => Boolean(item && typeof item.monthKey === 'string'))
+        .sort((left, right) => left.monthKey.localeCompare(right.monthKey)),
       transactionCategories: [...(snapshot.transactionCategories ?? [])].sort((a, b) => a.localeCompare(b)),
       incomeCategories: [...(snapshot.incomeCategories ?? [])].sort((a, b) => a.localeCompare(b)),
     });
@@ -286,6 +292,14 @@ const buildMergedState = (
     transactions: ledger.transactions,
     transactionTombstones: ledger.transactionTombstones,
     merchantRules: ledger.merchantRules,
+    netWorthSnapshots: mergeNetWorthSnapshots(
+      current.netWorthSnapshots ?? [],
+      Array.isArray(cloud?.netWorthSnapshots)
+        ? cloud.netWorthSnapshots
+            .map((item) => sanitizeNetWorthSnapshot(item))
+            .filter((item): item is NetWorthSnapshot => item != null)
+        : [],
+    ),
     transactionCategories:
       mergedExpenseCategories.length > 0 ? mergedExpenseCategories : current.transactionCategories,
     incomeCategories: mergedIncomeCategories.length > 0 ? mergedIncomeCategories : current.incomeCategories,

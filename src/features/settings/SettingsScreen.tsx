@@ -800,6 +800,7 @@ export function SettingsScreen() {
                 goals: state.goals,
                 cards: state.cards,
                 merchantRules: state.merchantRules,
+                netWorthSnapshots: state.netWorthSnapshots,
                 transactions: state.transactions,
                 settings: state.settings,
               });

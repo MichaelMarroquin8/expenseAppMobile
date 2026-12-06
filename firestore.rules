@@ -66,6 +66,7 @@ service cloud.firestore {
         && (!('holdings' in snapshot) || isValidList(snapshot.holdings, 2000))
         && (!('merchantRules' in snapshot) || isValidList(snapshot.merchantRules, 200))
         && (!('transactionTombstones' in snapshot) || isValidList(snapshot.transactionTombstones, 400))
+        && (!('netWorthSnapshots' in snapshot) || isValidList(snapshot.netWorthSnapshots, 120))
         && snapshot.categoryIcons is map
         && isValidList(snapshot.accounts, 500)
         && isValidList(snapshot.budgets, 2000)

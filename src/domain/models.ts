@@ -205,6 +205,18 @@ export interface SmsDetection {
   duplicate: boolean;
 }
 
+/** Foto mensual del patrimonio neto para graficar la evolución a 6 y 12 meses. */
+export interface NetWorthSnapshot {
+  /** Clave YYYY-MM (ej. "2026-12"). */
+  monthKey: string;
+  assets: number;
+  liabilities: number;
+  liquid: number;
+  net: number;
+  currency: string;
+  capturedAt: string;
+}
+
 export interface AppSettings {
   currency: string;
   colorScheme: 'light' | 'dark' | 'system';

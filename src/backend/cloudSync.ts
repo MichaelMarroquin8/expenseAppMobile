@@ -18,6 +18,7 @@ import type {
   FinanceAccount,
   InvestmentHolding,
   MerchantRule,
+  NetWorthSnapshot,
   PaymentCard,
   ReceivableDebt,
   SavingsGoal,
@@ -44,6 +45,8 @@ export interface FinanceCloudSnapshot {
   merchantRules?: MerchantRule[];
   /** Borrados que el otro teléfono no debe volver a crear. */
   transactionTombstones?: TransactionTombstone[];
+  /** Snapshots mensuales del patrimonio neto. */
+  netWorthSnapshots?: NetWorthSnapshot[];
   settings: AppSettings;
 }
 
@@ -201,6 +204,9 @@ const snapshotRuleIssue = (snapshot: FinanceCloudSnapshot): string | null => {
   if (snapshot.merchantRules && snapshot.merchantRules.length > 200) return 'merchantRules';
   if (snapshot.transactionTombstones && snapshot.transactionTombstones.length > 400) {
     return 'transactionTombstones';
+  }
+  if (snapshot.netWorthSnapshots && snapshot.netWorthSnapshots.length > 120) {
+    return 'netWorthSnapshots';
   }
   return null;
 };

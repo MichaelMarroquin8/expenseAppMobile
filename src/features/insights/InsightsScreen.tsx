@@ -1,15 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
+import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
+import { NetWorthChartCard } from '../../components/NetWorthChartCard';
 import { PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { inkSeries, tabularNums } from '../../core/theme/tokens';
 import { formatMoney, monthKey } from '../../core/utils/format';
 import { buildMonthlyTrend, type MonthlyTrendPoint } from '../../domain/insightsHistory';
+import { summarizeNetWorth } from '../../domain/netWorth';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import type { CategoryPeriodParams } from './CategoryPeriodScreen';
 import { EntryKind, PeriodMode, transactionMatchesPeriod } from './period';
@@ -122,13 +125,80 @@ export function InsightsScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const navigation = useAppNavigation();
-  const { transactions, currency, categoryIcons } = useFinanceStore(
+  const {
+    transactions,
+    accounts,
+    holdings,
+    netWorthSnapshots,
+    recordNetWorthSnapshot,
+    balancesHidden,
+    currency,
+    categoryIcons,
+  } = useFinanceStore(
     useShallow((state) => ({
       transactions: state.transactions,
+      accounts: state.accounts,
+      holdings: state.holdings,
+      netWorthSnapshots: state.netWorthSnapshots,
+      recordNetWorthSnapshot: state.recordNetWorthSnapshot,
+      balancesHidden: state.settings.balancesHidden,
       currency: state.settings.currency,
       categoryIcons: state.categoryIcons,
     })),
   );
+  const [rates, setRates] = useState<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getExchangeRates(currency)
+      .then((result) => {
+        if (!cancelled) setRates(result);
+      })
+      .catch(() => {
+        if (!cancelled) setRates({ [currency]: 1 });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currency]);
+
+  const toBase = useCallback(
+    (amount: number, code: string): number => {
+      if (code === currency) return amount;
+      if (!rates) return 0;
+      return convertToBase(amount, code, currency, rates) ?? 0;
+    },
+    [currency, rates],
+  );
+
+  const netWorth = useMemo(
+    () => summarizeNetWorth(accounts, holdings, currency, toBase, Boolean(rates)),
+    [accounts, currency, holdings, rates, toBase],
+  );
+
+  const currentMonthKey = monthKey();
+  useEffect(() => {
+    if (accounts.length === 0 || netWorth.partial) return;
+    recordNetWorthSnapshot({
+      monthKey: currentMonthKey,
+      assets: netWorth.assets,
+      liabilities: netWorth.liabilities,
+      liquid: netWorth.liquid,
+      net: netWorth.net,
+      currency,
+      capturedAt: new Date().toISOString(),
+    });
+  }, [
+    accounts.length,
+    currency,
+    currentMonthKey,
+    netWorth.assets,
+    netWorth.liabilities,
+    netWorth.liquid,
+    netWorth.net,
+    netWorth.partial,
+    recordNetWorthSnapshot,
+  ]);
 
   const [kind, setKind] = useState<EntryKind>('expense');
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
@@ -279,8 +349,20 @@ export function InsightsScreen() {
           { paddingBottom: Math.max(insets.bottom + 36, 48) },
         ]}
       >
+        {/* Curva de evolución del patrimonio neto (6M / 12M) */}
+        {accounts.length > 0 ? (
+          <NetWorthChartCard
+            current={netWorth}
+            currency={currency}
+            accounts={accounts}
+            transactions={transactions}
+            snapshots={netWorthSnapshots}
+            balancesHidden={balancesHidden}
+          />
+        ) : null}
+
         {/* Evolución histórica de los últimos 6 meses */}
-        <Text style={[styles.kicker, { color: theme.textMuted }]}>EVOLUCIÓN · 6 MESES</Text>
+        <Text style={[styles.kicker, { color: theme.textMuted }]}>FLUJO MENSUAL · 6 MESES</Text>
         <PremiumCard>
           <View style={styles.trendHeader}>
             <View style={styles.trendHeaderLeft}>

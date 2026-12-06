@@ -48,6 +48,7 @@ import {
   FinanceAccount,
   InvestmentHolding,
   MerchantRule,
+  NetWorthSnapshot,
   PaymentCard,
   ReceivableDebt,
   ReceivablePayment,
@@ -56,6 +57,12 @@ import {
   Transaction,
   TransactionTombstone,
 } from '../domain/models';
+import {
+  mergeNetWorthSnapshots,
+  sanitizeNetWorthSnapshot,
+  shouldUpdateNetWorthSnapshot,
+  upsertNetWorthSnapshot,
+} from '../domain/netWorthHistory';
 import {
   debtOutstanding,
   debtsForAccount,
@@ -199,6 +206,7 @@ interface FinanceState {
   smsDetections: SmsDetection[];
   merchantRules: MerchantRule[];
   transactionTombstones: TransactionTombstone[];
+  netWorthSnapshots: NetWorthSnapshot[];
   settings: AppSettings;
   finishOnboarding: () => void;
   /** Genera recurrencias vencidas y aplica el aporte mensual de las metas. */
@@ -255,6 +263,8 @@ interface FinanceState {
   acceptSms: (detectionId: string, accountId?: string) => void;
   discardSms: (detectionId: string) => void;
   updateSettings: (settings: Partial<AppSettings>) => void;
+  /** Registra o actualiza el snapshot mensual del patrimonio neto solo si hubo cambios reales. */
+  recordNetWorthSnapshot: (snapshot: NetWorthSnapshot) => void;
   /** Restaura un respaldo JSON validado en modo reemplazar o combinar sin alterar PIN/biometría local. */
   restoreFromBackup: (backup: SanitizedFinanceBackup, mode: 'replace' | 'merge') => void;
   /** Limpia los datos locales al cambiar a otro uid en el mismo dispositivo. */
@@ -476,6 +486,7 @@ export const useFinanceStore = create<FinanceState>()(
       smsDetections: [],
       merchantRules: [],
       transactionTombstones: [],
+      netWorthSnapshots: [],
       settings: initialSettings,
       finishOnboarding: () => set({ onboardingDone: true }),
       catchUpAutomations: () =>
@@ -1147,6 +1158,15 @@ export const useFinanceStore = create<FinanceState>()(
           }
           return { settings: next };
         }),
+      recordNetWorthSnapshot: (snapshot) =>
+        set((state) => {
+          const clean = sanitizeNetWorthSnapshot(snapshot);
+          if (!clean) return state;
+          if (!shouldUpdateNetWorthSnapshot(state.netWorthSnapshots, clean)) return state;
+          return {
+            netWorthSnapshots: upsertNetWorthSnapshot(state.netWorthSnapshots, clean),
+          };
+        }),
       restoreFromBackup: (backup, mode) =>
         set((state) => {
           if (mode === 'merge') {
@@ -1167,6 +1187,10 @@ export const useFinanceStore = create<FinanceState>()(
             ].slice(0, 300);
             const categoryIcons = { ...backup.categoryIcons, ...state.categoryIcons };
             const merchantRules = mergeMerchantRules(state.merchantRules, backup.merchantRules);
+            const netWorthSnapshots = mergeNetWorthSnapshots(
+              state.netWorthSnapshots,
+              backup.netWorthSnapshots ?? [],
+            );
             return {
               onboardingDone: true,
               transactions,
@@ -1180,6 +1204,7 @@ export const useFinanceStore = create<FinanceState>()(
               incomeCategories,
               categoryIcons,
               merchantRules,
+              netWorthSnapshots,
               smsDetections: reconcileDetections(state.smsDetections, transactions),
             };
           }
@@ -1224,6 +1249,10 @@ export const useFinanceStore = create<FinanceState>()(
             cards: backup.cards,
             merchantRules:
               backup.merchantRules.length > 0 ? backup.merchantRules : state.merchantRules,
+            netWorthSnapshots:
+              backup.netWorthSnapshots && backup.netWorthSnapshots.length > 0
+                ? backup.netWorthSnapshots
+                : [],
             transactionTombstones: [],
             smsDetections: reconcileDetections(state.smsDetections, transactions),
             settings: nextSettings,
@@ -1246,6 +1275,7 @@ export const useFinanceStore = create<FinanceState>()(
           smsDetections: [],
           merchantRules: [],
           transactionTombstones: [],
+          netWorthSnapshots: [],
           settings: {
             ...initialSettings,
             colorScheme: state.settings.colorScheme,
@@ -1384,6 +1414,13 @@ export const useFinanceStore = create<FinanceState>()(
                 .filter((item): item is TransactionTombstone => item != null)
                 .slice(0, 400)
             : [],
+          netWorthSnapshots: Array.isArray(persisted.netWorthSnapshots)
+            ? persisted.netWorthSnapshots
+                .map((item) => sanitizeNetWorthSnapshot(item))
+                .filter((item): item is NetWorthSnapshot => item != null)
+                .sort((a, b) => a.monthKey.localeCompare(b.monthKey))
+                .slice(-120)
+            : [],
           settings: safeSettings,
         };
       },
@@ -1403,6 +1440,7 @@ export const useFinanceStore = create<FinanceState>()(
         smsDetections: state.smsDetections,
         merchantRules: state.merchantRules,
         transactionTombstones: state.transactionTombstones,
+        netWorthSnapshots: state.netWorthSnapshots,
         settings: state.settings,
       }),
     },
