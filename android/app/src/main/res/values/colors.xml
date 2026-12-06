@@ -1,6 +1,20 @@
 <resources>
-  <color name="splashscreen_background">#011230</color>
-  <color name="iconBackground">#011230</color>
-  <color name="colorPrimary">#023c69</color>
+  <color name="splashscreen_background">#09090B</color>
+  <color name="iconBackground">#09090B</color>
+  <color name="colorPrimary">#2B5CE6</color>
   <color name="colorPrimaryDark">#ffffff</color>
+
+  <!-- ExpenseApp Widget (Light · Mercury) -->
+  <color name="widget_bg">#FFFFFF</color>
+  <color name="widget_surface">#F6F6F4</color>
+  <color name="widget_border">#E6E6EA</color>
+  <color name="widget_text">#111114</color>
+  <color name="widget_text_muted">#6B6B76</color>
+  <color name="widget_primary">#2B5CE6</color>
+  <color name="widget_success">#0E9F6E</color>
+  <color name="widget_danger">#DC4C4C</color>
+  <color name="widget_add_bg">#111114</color>
+  <color name="widget_add_icon">#FFFFFF</color>
+  <color name="widget_badge_bg">#F6F6F4</color>
+  <color name="widget_badge_text">#111114</color>
 </resources>

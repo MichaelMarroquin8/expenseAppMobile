@@ -117,7 +117,21 @@ const stripLegacyPosition = (account: FinanceAccount): FinanceAccount => {
   return next;
 };
 
-/** Recalcula el saldo de la cuenta a partir de sus acciones. */
+export type TrackedHoldingsSummary = {
+  /** Suma de las acciones con valor conocido, en `currency`. */
+  trackedAmount: number;
+  currency: string;
+  /** True si hay acciones en otra moneda distinta a la cuenta o mezcladas. */
+  mixed: boolean;
+  /** True si todas las acciones con valor pudieron expresarse en `account.currency`. */
+  comparableToAccount: boolean;
+  positionCount: number;
+  valuedCount: number;
+  totalCostBasis: number | null;
+  totalGain: { amount: number; percent: number } | null;
+};
+
+/** Limpia campos legados de acción única sin sobrescribir el saldo manual de la cuenta. */
 export const syncInvestmentAccount = (
   account: FinanceAccount,
   holdings: InvestmentHolding[],
@@ -125,84 +139,162 @@ export const syncInvestmentAccount = (
   if (!isInvestmentKind(account.kind)) return account;
   const positions = holdingsForAccount(holdings, account.id);
   if (positions.length === 0) return account;
-
-  const parts = positions.flatMap((holding) => {
-    const amount = holdingMarketValue(holding);
-    if (amount == null) return [];
-    return [{ amount, currency: holdingCurrency(holding, account.currency) }];
-  });
-  if (parts.length === 0) return stripLegacyPosition(account);
-
-  const next = stripLegacyPosition(account);
-  const currencies = new Set(parts.map((part) => part.currency));
-  if (currencies.size === 1) {
-    const currency = parts[0].currency;
-    return {
-      ...next,
-      balance: parts.reduce((sum, part) => sum + part.amount, 0),
-      priceCurrency: currency,
-    };
-  }
-
-  const matching = parts.filter((part) => part.currency === account.currency.toUpperCase());
-  delete next.priceCurrency;
-  return {
-    ...next,
-    balance: matching.reduce((sum, part) => sum + part.amount, 0),
-  };
+  return stripLegacyPosition(account);
 };
 
 /**
- * Total visible de una cuenta de inversión.
- * Si todas las acciones cotizan en la misma moneda, el total va en esa moneda.
- * Si no, y hay tasas, el total va en la moneda base.
+ * Calcula el desglose acumulado de las acciones registradas en una cuenta de inversión,
+ * independiente del saldo total manual de la cuenta (igual que Préstamos / Desglose).
  */
-export const summarizePositions = (
+export const summarizeTrackedHoldings = (
   account: FinanceAccount,
   holdings: InvestmentHolding[],
-  toBase?: (amount: number, currency: string) => number,
-  baseCurrency?: string,
-): PositionSummary => {
+  toAccountCurrency?: (amount: number, fromCurrency: string) => number | null,
+): TrackedHoldingsSummary => {
+  const accountCurrency = account.currency.toUpperCase();
   const positions = holdingsForAccount(holdings, account.id);
   const parts = positions.flatMap((holding) => {
     const amount = holdingMarketValue(holding);
     if (amount == null) return [];
-    return [{ amount, currency: holdingCurrency(holding, account.currency) }];
+    const cur = holdingCurrency(holding, accountCurrency);
+    const cost =
+      typeof holding.costBasis === 'number' && Number.isFinite(holding.costBasis) && holding.costBasis > 0
+        ? holding.costBasis
+        : null;
+    return [{ amount, currency: cur, cost }];
   });
 
   if (parts.length === 0) {
     return {
-      amount: getAccountDisplayValue(account),
-      currency: getAccountDisplayCurrency(account),
+      trackedAmount: 0,
+      currency: accountCurrency,
       mixed: false,
+      comparableToAccount: true,
       positionCount: positions.length,
+      valuedCount: 0,
+      totalCostBasis: null,
+      totalGain: null,
     };
   }
 
   const currencies = new Set(parts.map((part) => part.currency));
-  if (currencies.size === 1) {
-    return {
-      amount: parts.reduce((sum, part) => sum + part.amount, 0),
-      currency: parts[0].currency,
-      mixed: false,
-      positionCount: positions.length,
-    };
+  const allSameAsAccount = currencies.size === 1 && parts[0].currency === accountCurrency;
+
+  let trackedAmount = 0;
+  let totalCost = 0;
+  let hasCost = false;
+  let comparableToAccount = allSameAsAccount;
+  let outputCurrency = accountCurrency;
+
+  if (allSameAsAccount) {
+    for (const part of parts) {
+      trackedAmount += part.amount;
+      if (part.cost != null) {
+        totalCost += part.cost;
+        hasCost = true;
+      }
+    }
+  } else if (toAccountCurrency) {
+    let allConverted = true;
+    for (const part of parts) {
+      const converted = part.currency === accountCurrency ? part.amount : toAccountCurrency(part.amount, part.currency);
+      if (converted == null) {
+        allConverted = false;
+        break;
+      }
+      trackedAmount += converted;
+      if (part.cost != null) {
+        const convertedCost =
+          part.currency === accountCurrency ? part.cost : toAccountCurrency(part.cost, part.currency);
+        if (convertedCost != null) {
+          totalCost += convertedCost;
+          hasCost = true;
+        }
+      }
+    }
+    comparableToAccount = allConverted;
+    if (!allConverted) {
+      trackedAmount = 0;
+      totalCost = 0;
+      hasCost = false;
+      if (currencies.size === 1) {
+        outputCurrency = parts[0].currency;
+        for (const part of parts) {
+          trackedAmount += part.amount;
+          if (part.cost != null) {
+            totalCost += part.cost;
+            hasCost = true;
+          }
+        }
+      } else {
+        for (const part of parts) {
+          if (part.currency === accountCurrency) {
+            trackedAmount += part.amount;
+            if (part.cost != null) {
+              totalCost += part.cost;
+              hasCost = true;
+            }
+          }
+        }
+      }
+    }
+  } else if (currencies.size === 1) {
+    outputCurrency = parts[0].currency;
+    comparableToAccount = outputCurrency === accountCurrency;
+    for (const part of parts) {
+      trackedAmount += part.amount;
+      if (part.cost != null) {
+        totalCost += part.cost;
+        hasCost = true;
+      }
+    }
+  } else {
+    comparableToAccount = false;
+    for (const part of parts) {
+      if (part.currency === accountCurrency) {
+        trackedAmount += part.amount;
+        if (part.cost != null) {
+          totalCost += part.cost;
+          hasCost = true;
+        }
+      }
+    }
   }
 
-  if (toBase && baseCurrency) {
-    return {
-      amount: parts.reduce((sum, part) => sum + toBase(part.amount, part.currency), 0),
-      currency: baseCurrency,
-      mixed: true,
-      positionCount: positions.length,
-    };
-  }
+  const totalGain =
+    hasCost && totalCost > 0
+      ? {
+          amount: trackedAmount - totalCost,
+          percent: ((trackedAmount - totalCost) / totalCost) * 100,
+        }
+      : null;
 
-  const matching = parts.filter((part) => part.currency === account.currency.toUpperCase());
   return {
-    amount: matching.reduce((sum, part) => sum + part.amount, 0),
-    currency: account.currency,
-    mixed: true,
+    trackedAmount: Math.round(trackedAmount * 100) / 100,
+    currency: outputCurrency,
+    mixed: currencies.size > 1,
+    comparableToAccount,
+    positionCount: positions.length,
+    valuedCount: parts.length,
+    totalCostBasis: hasCost ? Math.round(totalCost * 100) / 100 : null,
+    totalGain,
+  };
+};
+
+/**
+ * Total visible de una cuenta de inversión: respeta el saldo manual de la cuenta (`account.balance`).
+ */
+export const summarizePositions = (
+  account: FinanceAccount,
+  holdings: InvestmentHolding[],
+  _toBase?: (amount: number, currency: string) => number,
+  _baseCurrency?: string,
+): PositionSummary => {
+  const positions = holdingsForAccount(holdings, account.id);
+  return {
+    amount: getAccountDisplayValue(account),
+    currency: getAccountDisplayCurrency(account),
+    mixed: false,
     positionCount: positions.length,
   };
 };
@@ -238,6 +330,9 @@ export const absorbLegacyPositions = (
         }
         if (account.priceUpdatedAt) holding.priceUpdatedAt = account.priceUpdatedAt;
         nextHoldings.push(holding);
+        if (account.balance === 0 && typeof account.lastPrice === 'number' && account.lastPrice > 0) {
+          return syncInvestmentAccount({ ...account, balance: quantity * account.lastPrice }, nextHoldings);
+        }
       }
     }
     return syncInvestmentAccount(account, nextHoldings);

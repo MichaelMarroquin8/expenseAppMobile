@@ -1,6 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,10 +10,13 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
+import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { fetchQuotes } from '../../backend/marketQuotes';
-import { PremiumCard, Screen, SectionTitle } from '../../components/ui';
+import { PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
+import { tabularNums } from '../../core/theme/tokens';
 import { formatMoney, formatQuantity, formatShortDate } from '../../core/utils/format';
 import {
   ACCOUNT_SECTION_ORDER,
@@ -32,12 +33,6 @@ import { accountValueInBase, summarizeNetWorth } from '../../domain/netWorth';
 import { AccountKind, FinanceAccount } from '../../domain/models';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
-type Nav = NativeStackNavigationProp<{
-  Accounts: undefined;
-  AccountDetail: { accountId: string };
-  AccountForm: { accountId?: string } | undefined;
-}>;
-
 type SectionGroup = {
   kind: AccountKind;
   label: string;
@@ -47,12 +42,16 @@ type SectionGroup = {
 export function AccountsScreen() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation<Nav>();
-  const baseCurrency = useFinanceStore((state) => state.settings.currency);
-  const accounts = useFinanceStore((state) => state.accounts);
-  const cards = useFinanceStore((state) => state.cards);
-  const holdings = useFinanceStore((state) => state.holdings);
-  const applyMarketQuotes = useFinanceStore((state) => state.applyMarketQuotes);
+  const navigation = useAppNavigation();
+  const { baseCurrency, accounts, cards, holdings, applyMarketQuotes } = useFinanceStore(
+    useShallow((state) => ({
+      baseCurrency: state.settings.currency,
+      accounts: state.accounts,
+      cards: state.cards,
+      holdings: state.holdings,
+      applyMarketQuotes: state.applyMarketQuotes,
+    })),
+  );
 
   const [rates, setRates] = useState<Record<string, number> | null>(null);
   const [refreshingPrices, setRefreshingPrices] = useState(false);
@@ -74,7 +73,7 @@ export function AccountsScreen() {
   const toBase = useCallback(
     (amount: number, currency: string): number => {
       if (currency === baseCurrency) return amount;
-      if (!rates) return currency === baseCurrency ? amount : 0;
+      if (!rates) return 0;
       return convertToBase(amount, currency, baseCurrency, rates) ?? 0;
     },
     [baseCurrency, rates],
@@ -180,57 +179,86 @@ export function AccountsScreen() {
   return (
     <Screen>
       <ScrollView
-        contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 170, 190) }]}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 36, 48) }]}
       >
-        <SectionTitle
-          title="Cuentas"
-          subtitle="Patrimonio, efectivo, tarjetas, virtuales e inversiones"
-        />
-
-        <PremiumCard>
-          <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Patrimonio neto</Text>
-          <Text style={[styles.summaryValue, { color: theme.text }]}>
+        {/* Hero directo sobre el lienzo — alineado con Dashboard */}
+        <View style={styles.hero}>
+          <Text style={[styles.heroLabel, { color: theme.textMuted }]}>Patrimonio neto</Text>
+          <Text
+            style={[styles.heroFigure, tabularNums, { color: theme.text }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
+          >
             {formatMoney(netWorthBase, baseCurrency)}
           </Text>
-          <View style={styles.summaryRow}>
-            <View style={[styles.summaryBox, { borderLeftColor: theme.primary }]}>
+          <View style={[styles.summaryRow, { borderTopColor: theme.border }]}>
+            <View style={styles.summaryCol}>
               <Text style={[styles.summarySmallLabel, { color: theme.textMuted }]}>Activos</Text>
-              <Text style={[styles.summarySmallValue, { color: theme.text }]}>
+              <Text style={[styles.summarySmallValue, tabularNums, { color: theme.text }]}>
                 {formatMoney(assetsBase, baseCurrency)}
               </Text>
             </View>
-            <View style={[styles.summaryBox, { borderLeftColor: theme.warning }]}>
-              <Text style={[styles.summarySmallLabel, { color: theme.textMuted }]}>Pasivo</Text>
-              <Text style={[styles.summarySmallValue, { color: theme.text }]}>
+            <View style={[styles.verticalHairline, { backgroundColor: theme.border }]} />
+            <View style={styles.summaryCol}>
+              <Text style={[styles.summarySmallLabel, { color: theme.textMuted }]}>Pasivos</Text>
+              <Text
+                style={[
+                  styles.summarySmallValue,
+                  tabularNums,
+                  { color: liabilitiesBase > 0 ? theme.warning : theme.text },
+                ]}
+              >
                 {formatMoney(liabilitiesBase, baseCurrency)}
               </Text>
             </View>
           </View>
-        </PremiumCard>
+        </View>
 
-        {quotedSymbols.length > 0 ? (
+        <View style={styles.topActions}>
           <Pressable
-            onPress={refreshInvestmentPrices}
-            disabled={refreshingPrices}
-            style={[styles.refreshPricesBtn, { backgroundColor: theme.primary }]}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              { backgroundColor: theme.text },
+              pressed && styles.pressed,
+            ]}
+            onPress={() => navigation.navigate('AccountForm')}
           >
-            {refreshingPrices ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <>
-                <Ionicons name="refresh" size={18} color="#fff" />
-                <Text style={styles.refreshPricesText}>Actualizar precios</Text>
-              </>
-            )}
+            <Ionicons name="add" size={18} color={theme.background} />
+            <Text style={[styles.primaryBtnText, { color: theme.background }]}>Añadir cuenta</Text>
           </Pressable>
-        ) : null}
+
+          {quotedSymbols.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                void refreshInvestmentPrices();
+              }}
+              disabled={refreshingPrices}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                { borderColor: theme.border, backgroundColor: theme.card },
+                pressed && styles.pressed,
+              ]}
+            >
+              {refreshingPrices ? (
+                <ActivityIndicator size="small" color={theme.text} />
+              ) : (
+                <>
+                  <Ionicons name="refresh-outline" size={16} color={theme.text} />
+                  <Text style={[styles.secondaryBtnText, { color: theme.text }]}>Precios</Text>
+                </>
+              )}
+            </Pressable>
+          ) : null}
+        </View>
 
         {sections.length === 0 ? (
-          <PremiumCard>
+          <View style={[styles.emptyBlock, { borderColor: theme.border }]}>
             <Text style={[styles.emptyText, { color: theme.textMuted }]}>
-              Aún no tienes cuentas. Añade efectivo, bancos o un bróker como Hapi, XTB o Trii, y dentro anota cada acción.
+              Aún no tienes cuentas. Añade efectivo, bancos o un bróker como Hapi, XTB o Trii.
             </Text>
-          </PremiumCard>
+          </View>
         ) : (
           sections.map((section) => {
             const liability = isLiabilityKind(section.kind);
@@ -238,137 +266,238 @@ export function AccountsScreen() {
             return (
               <View key={section.kind} style={styles.section}>
                 <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: theme.text }]}>{section.label}</Text>
-                  <Text style={[styles.sectionTotal, { color: theme.textMuted }]}>
-                    {liability ? 'Pasivo: ' : ''}
+                  <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
+                    {section.label.toUpperCase()}
+                  </Text>
+                  <Text style={[styles.sectionTotal, tabularNums, { color: theme.textMuted }]}>
                     {formatMoney(subtotal, baseCurrency)}
                   </Text>
                 </View>
-                {section.accounts.map((account) => {
-                  const shown = displayValue(account);
-                  const positions = isInvestmentKind(account.kind)
-                    ? holdingsForAccount(holdings, account.id)
-                    : [];
-                  const iconName = (account.icon ?? 'wallet-outline') as keyof typeof Ionicons.glyphMap;
-                  const linkedCard = cards.find((card) => card.accountId === account.id);
-                  const digits =
-                    accountLast4(account) ??
-                    (linkedCard && /^\d{4}$/.test(linkedCard.last4) ? linkedCard.last4 : undefined);
-                  const positionMeta =
-                    positions.length === 1
-                      ? `${formatQuantity(positions[0].quantity)} × ${positions[0].symbol}${
-                          positions[0].priceUpdatedAt ? ` · ${formatShortDate(positions[0].priceUpdatedAt)}` : ''
-                        }`
-                      : positions.length > 1
-                        ? `${positions.length} acciones`
-                        : null;
-                  return (
-                    <Pressable
-                      key={account.id}
-                      onPress={() => navigation.navigate('AccountDetail', { accountId: account.id })}
-                    >
-                      <PremiumCard style={{ backgroundColor: `${account.color}12` }}>
-                        <View style={styles.accountRow}>
-                          <View
-                            style={[styles.iconWrap, { backgroundColor: `${theme.primary}22` }]}
-                          >
-                            <Ionicons name={iconName} size={22} color={theme.primary} />
-                          </View>
-                          <View style={styles.accountBody}>
-                            <Text style={[styles.accountName, { color: theme.text }]}>
-                              {account.name}
-                            </Text>
-                            {positionMeta ? (
-                              <Text style={[styles.accountMeta, { color: theme.textMuted }]}>
-                                {positionMeta}
-                              </Text>
-                            ) : (
-                              <Text style={[styles.accountMeta, { color: theme.textMuted }]}>
-                                {account.provider}
-                                {digits ? ` · **** ${digits}` : ''}
-                                {liability ? ' · Dinero que debo' : ''}
-                                {account.excludeFromTotal ? ' · Excluida del total' : ''}
-                              </Text>
-                            )}
-                          </View>
-                          <View style={styles.accountRight}>
-                            <Text style={[styles.balance, { color: theme.text }]}>
-                              {formatMoney(shown.amount, shown.currency)}
-                            </Text>
-                            <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
-                          </View>
+
+                <PremiumCard style={styles.groupCard}>
+                  {section.accounts.map((account, index) => {
+                    const shown = displayValue(account);
+                    const positions = isInvestmentKind(account.kind)
+                      ? holdingsForAccount(holdings, account.id)
+                      : [];
+                    const iconName = (account.icon ?? 'wallet-outline') as keyof typeof Ionicons.glyphMap;
+                    const linkedCard = cards.find((card) => card.accountId === account.id);
+                    const digits =
+                      accountLast4(account) ??
+                      (linkedCard && /^\d{4}$/.test(linkedCard.last4) ? linkedCard.last4 : undefined);
+                    const positionMeta =
+                      positions.length === 1
+                        ? `${formatQuantity(positions[0].quantity)} × ${positions[0].symbol}${
+                            positions[0].priceUpdatedAt ? ` · ${formatShortDate(positions[0].priceUpdatedAt)}` : ''
+                          }`
+                        : positions.length > 1
+                          ? `${positions.length} acciones`
+                          : null;
+                    const badgeColor = account.color || theme.primary;
+
+                    return (
+                      <Pressable
+                        key={account.id}
+                        onPress={() => navigation.navigate('AccountDetail', { accountId: account.id })}
+                        style={({ pressed }) => [
+                          styles.accountRow,
+                          index > 0 && { borderTopWidth: 1, borderTopColor: theme.border },
+                          pressed && styles.pressedSoft,
+                        ]}
+                      >
+                        <View style={[styles.iconWrap, { backgroundColor: `${badgeColor}20` }]}>
+                          <Ionicons name={iconName} size={18} color={badgeColor} />
                         </View>
-                      </PremiumCard>
-                    </Pressable>
-                  );
-                })}
+                        <View style={styles.accountBody}>
+                          <Text style={[styles.accountName, { color: theme.text }]} numberOfLines={1}>
+                            {account.name}
+                          </Text>
+                          <Text style={[styles.accountMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                            {positionMeta ??
+                              [
+                                account.provider,
+                                digits ? `•••• ${digits}` : null,
+                                liability ? 'Deuda' : null,
+                                account.excludeFromTotal ? 'Excluida' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                          </Text>
+                        </View>
+                        <View style={styles.accountRight}>
+                          <Text
+                            style={[
+                              styles.balance,
+                              tabularNums,
+                              { color: liability && shown.amount > 0 ? theme.warning : theme.text },
+                            ]}
+                          >
+                            {formatMoney(shown.amount, shown.currency)}
+                          </Text>
+                          <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </PremiumCard>
               </View>
             );
           })
         )}
-
-        <View style={styles.actionsRow}>
-          <Pressable
-            style={[styles.actionBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-            onPress={() => navigation.navigate('AccountForm')}
-          >
-            <Text style={[styles.actionText, { color: theme.text }]}>Añadir cuenta</Text>
-          </Pressable>
-        </View>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16 },
-  summaryLabel: { fontSize: 13 },
-  summaryValue: { fontSize: 30, fontWeight: '800', marginTop: 4 },
-  summaryRow: { flexDirection: 'row', gap: 12, marginTop: 14 },
-  summaryBox: { flex: 1, borderLeftWidth: 3, paddingLeft: 10 },
-  summarySmallLabel: { fontSize: 12 },
-  summarySmallValue: { fontSize: 16, fontWeight: '700', marginTop: 2 },
-  refreshPricesBtn: {
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginBottom: 12,
+  container: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+  },
+  hero: {
+    paddingBottom: 18,
+  },
+  heroLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  heroFigure: {
+    fontSize: 36,
+    fontWeight: '700',
+    letterSpacing: -1.2,
+    marginTop: 6,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+  },
+  summaryCol: {
+    flex: 1,
+  },
+  verticalHairline: {
+    width: 1,
+    height: 28,
+    marginHorizontal: 14,
+  },
+  summarySmallLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  summarySmallValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  topActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 20,
+  },
+  primaryBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
+    borderRadius: 12,
+    paddingVertical: 12,
   },
-  refreshPricesText: { color: '#fff', fontWeight: '700' },
-  emptyText: { fontSize: 14, lineHeight: 20 },
-  section: { marginBottom: 8 },
+  primaryBtnText: {
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  secondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  secondaryBtnText: {
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  emptyBlock: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 16,
+    paddingVertical: 28,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  section: {
+    marginBottom: 8,
+  },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
     paddingHorizontal: 4,
   },
-  sectionTitle: { fontWeight: '800', fontSize: 15 },
-  sectionTotal: { fontSize: 12, fontWeight: '600' },
-  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  sectionTitle: {
+    fontWeight: '700',
+    fontSize: 11,
+    letterSpacing: 0.7,
+  },
+  sectionTotal: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  groupCard: {
+    padding: 0,
+    overflow: 'hidden',
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
   iconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  accountBody: { flex: 1 },
-  accountName: { fontWeight: '800', fontSize: 15 },
-  accountMeta: { fontSize: 12, marginTop: 2 },
-  accountRight: { alignItems: 'flex-end', gap: 4 },
-  balance: { fontWeight: '800', fontSize: 15 },
-  actionsRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
-  actionBtn: {
+  accountBody: {
     flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
   },
-  actionText: { fontWeight: '700' },
+  accountName: {
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  accountMeta: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  accountRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  balance: {
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  pressed: {
+    opacity: 0.76,
+    transform: [{ scale: 0.98 }],
+  },
+  pressedSoft: {
+    opacity: 0.7,
+  },
 });

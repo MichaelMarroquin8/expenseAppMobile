@@ -11,6 +11,8 @@ import { AppThemeProvider, useAppTheme } from '../core/theme/ThemeProvider';
 import { CaptureBridgeProvider } from '../features/sms/CaptureBridgeProvider';
 import { AppLockGate } from '../features/lock/AppLockGate';
 import { useFinanceReminders } from '../features/reminders/useFinanceReminders';
+import { useWidgetSync } from '../features/widget/useWidgetSync';
+import { useInitWidgetDeepLinks } from '../features/widget/widgetDeepLink';
 import { useFinanceStore } from '../store/useFinanceStore';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -63,6 +65,8 @@ function RootSwitch() {
   }, []);
 
   useFinanceReminders(hydrated);
+  useWidgetSync(hydrated);
+  useInitWidgetDeepLinks();
 
   return (
     <View style={[styles.root, { backgroundColor: booting ? SPLASH_BACKGROUND : theme.background }]}>

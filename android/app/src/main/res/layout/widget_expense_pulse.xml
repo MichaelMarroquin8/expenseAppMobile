@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_card"
+  android:orientation="vertical"
+  android:paddingHorizontal="16dp"
+  android:paddingVertical="14dp">
+
+  <!-- Fila superior: Mes + Gasto total en rojo + Hoy | Ojo + Botón + monocromo -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical"
+      android:paddingEnd="8dp">
+
+      <TextView
+        android:id="@+id/widget_month_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Este mes · Gastos"
+        android:textColor="@color/widget_text_muted"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_month_expense"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="$0"
+        android:textColor="@color/widget_danger"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_today_expense"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="Hoy: $0"
+        android:textColor="@color/widget_text_muted"
+        android:textSize="12sp" />
+    </LinearLayout>
+
+    <ImageView
+      android:id="@+id/widget_btn_privacy"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:layout_marginEnd="8dp"
+      android:background="@drawable/widget_bg_icon_btn"
+      android:contentDescription="@string/widget_toggle_privacy_desc"
+      android:padding="8dp"
+      android:src="@drawable/ic_widget_eye" />
+
+    <ImageView
+      android:id="@+id/widget_btn_add"
+      android:layout_width="42dp"
+      android:layout_height="42dp"
+      android:background="@drawable/widget_bg_add_btn"
+      android:contentDescription="@string/widget_quick_add_desc"
+      android:padding="9dp"
+      android:src="@drawable/ic_widget_add" />
+  </LinearLayout>
+
+  <!-- Fila central flexible: reparte la altura sin dejar vacío abajo -->
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingTop="8dp"
+    android:paddingBottom="6dp">
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginEnd="5dp"
+      android:layout_weight="1"
+      android:background="@drawable/widget_bg_metric"
+      android:orientation="vertical"
+      android:paddingHorizontal="12dp"
+      android:paddingVertical="10dp">
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Ingresos"
+        android:textColor="@color/widget_text_muted"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_month_income"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="$0"
+        android:textColor="@color/widget_success"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="5dp"
+      android:layout_weight="1"
+      android:background="@drawable/widget_bg_metric"
+      android:orientation="vertical"
+      android:paddingHorizontal="12dp"
+      android:paddingVertical="10dp">
+
+      <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Balance"
+        android:textColor="@color/widget_text_muted"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_month_net"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="$0"
+        android:textColor="@color/widget_text"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+    </LinearLayout>
+  </LinearLayout>
+
+  <!-- Acceso condicional a Inbox anclado al borde inferior -->
+  <TextView
+    android:id="@+id/widget_inbox_pill"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="4dp"
+    android:background="@drawable/widget_bg_badge"
+    android:ellipsize="end"
+    android:fontFeatureSettings="tnum"
+    android:gravity="center"
+    android:maxLines="1"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp"
+    android:text=""
+    android:textColor="@color/widget_badge_text"
+    android:textSize="12sp"
+    android:textStyle="bold"
+    android:visibility="gone" />
+</LinearLayout>

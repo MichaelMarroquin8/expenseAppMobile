@@ -1,26 +1,9 @@
 import { monthKey } from '../core/utils/format';
 import { SavingsGoal, Transaction } from './models';
+import { advanceRecurringDate, recurringDateKey, startOfLocalDay } from './recurring';
 
 const LOOKAHEAD_GUARD = 2000;
 const LOOKBACK_DAYS = 93;
-
-type RecurringRule = NonNullable<Transaction['recurringRule']>;
-
-const startOfDay = (date: Date): Date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
-
-const dateKey = (date: Date): string => {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-};
-
-const shift = (date: Date, rule: RecurringRule): Date => {
-  const next = new Date(date);
-  if (rule === 'daily') next.setDate(next.getDate() + 1);
-  else if (rule === 'weekly') next.setDate(next.getDate() + 7);
-  else next.setMonth(next.getMonth() + 1);
-  return startOfDay(next);
-};
 
 const occurrenceStamp = (day: Date, templateIso: string): string => {
   const template = new Date(templateIso);
@@ -54,7 +37,7 @@ const cloneOccurrence = (template: Transaction, day: Date, id: string): Transact
 });
 
 /**
- * Crea las copias vencidas de cada movimiento recurrente.
+ * Crea las copias vencidas de cada movimiento recurrente activo (no pausado).
  * No rellena más de unos tres meses atrás y no vuelve a crear una copia borrada:
  * el movimiento original recuerda los periodos ya generados.
  */
@@ -64,28 +47,37 @@ export const catchUpRecurring = (
 ): { transactions: Transaction[]; created: Transaction[] } => {
   const created: Transaction[] = [];
   const existingIds = new Set(transactions.map((tx) => tx.id));
-  const today = startOfDay(now);
-  const horizon = startOfDay(now);
+  const today = startOfLocalDay(now);
+  const horizon = startOfLocalDay(now);
   horizon.setDate(horizon.getDate() - LOOKBACK_DAYS);
   let changed = false;
 
   const next = transactions.map((template) => {
-    if (!template.recurring || !template.recurringRule || template.recurringSourceId) return template;
-    const origin = startOfDay(new Date(template.occurredAt));
+    if (
+      !template.recurring ||
+      !template.recurringRule ||
+      template.recurringSourceId ||
+      template.recurringPaused
+    ) {
+      return template;
+    }
+    const origin = startOfLocalDay(new Date(template.occurredAt));
     if (Number.isNaN(origin.getTime())) return template;
 
-    let cursor = shift(origin, template.recurringRule);
+    let step = 1;
+    let cursor = advanceRecurringDate(origin, template.recurringRule, step);
     let guard = 0;
     while (cursor < horizon && guard < LOOKAHEAD_GUARD) {
-      cursor = shift(cursor, template.recurringRule);
+      step += 1;
       guard += 1;
+      cursor = advanceRecurringDate(origin, template.recurringRule, step);
     }
 
     const seen = new Set(Array.isArray(template.generatedPeriods) ? template.generatedPeriods : []);
     const periodKeys = [...seen];
     let templateChanged = false;
     while (cursor <= today && guard < LOOKAHEAD_GUARD) {
-      const key = dateKey(cursor);
+      const key = recurringDateKey(cursor);
       const id = `recur_${template.id}_${key}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -96,8 +88,9 @@ export const catchUpRecurring = (
           existingIds.add(id);
         }
       }
-      cursor = shift(cursor, template.recurringRule);
+      step += 1;
       guard += 1;
+      cursor = advanceRecurringDate(origin, template.recurringRule, step);
     }
 
     if (!templateChanged) return template;

@@ -159,13 +159,11 @@ export function AccountFormScreen() {
       name: normalizedName,
       provider: provider.trim() || normalizedName,
       kind,
-      balance: investmentMode
-        ? (existing?.balance ?? 0)
-        : existing
-          ? existing.balance
-          : creatingParts
-            ? 0
-            : Math.max(Number(balanceRaw) || 0, 0),
+      balance: existing
+        ? existing.balance
+        : creatingParts
+          ? 0
+          : Math.max(Number(balanceRaw) || 0, 0),
       last4: bankMode && bankDigits.length === 4 ? bankDigits : undefined,
       currency,
       color: existing?.color ?? palette[Math.floor(Math.random() * palette.length)],
@@ -373,12 +371,27 @@ export function AccountFormScreen() {
           </View>
           <Text style={[styles.hint, { color: theme.textMuted }]}>{currencyLabel}</Text>
 
-          {investmentMode ? (
+          {investmentMode && !existing ? (
+            <>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Saldo inicial (opcional)</Text>
+              <Field
+                value={formatAmountInput(balanceRaw, currency)}
+                onChangeText={(value) => setBalanceRaw(parseAmountInput(value, currency))}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+              />
+              <Text style={[styles.hint, { color: theme.textMuted }]}>
+                Puedes poner aquí tu saldo total (ej. Trii en COP o Hapi en USD) y luego agregar el desglose por acción dentro de la cuenta.
+              </Text>
+            </>
+          ) : investmentMode && existing ? (
             <>
               <Text style={[styles.hint, { color: theme.textMuted }]}>
-                El valor de la cuenta es lo que valen hoy sus acciones. Trii va en pesos (COP) y Hapi en dólares (USD). Guarda y ábrela para anotar cada una.
+                El saldo total se ajusta desde la cuenta con el lápiz junto al importe; las acciones se gestionan en el desglose.
               </Text>
-              {existing && isInvestmentKind(existing.kind) ? (
+              {isInvestmentKind(existing.kind) ? (
                 <Pressable
                   onPress={() =>
                     (navigation as { navigate: (name: string, params: { accountId: string }) => void }).navigate(
@@ -665,7 +678,13 @@ export function AccountFormScreen() {
           if (!existing) return;
           deleteAccount(existing.id);
           setDeleteOpen(false);
-          navigation.goBack();
+          const state = navigation.getState();
+          const prevRoute = state ? state.routes[state.index - 1] : undefined;
+          if (prevRoute?.name === 'AccountDetail' && 'pop' in navigation && typeof navigation.pop === 'function') {
+            (navigation as { pop: (count: number) => void }).pop(2);
+          } else {
+            navigation.goBack();
+          }
         }}
       />
     </Screen>

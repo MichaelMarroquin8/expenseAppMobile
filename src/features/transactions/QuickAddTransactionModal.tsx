@@ -21,6 +21,7 @@ import {
   getExchangeRates,
   getUnitsOfBasePerOne,
 } from '../../backend/exchangeRates';
+import { AccountPickerList, resolveAccountDisplayLast4 } from '../../components/AccountPickerList';
 import { ConfirmModal, Field } from '../../components/ui';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { findCurrency } from '../../core/constants/currencies';
@@ -73,6 +74,8 @@ interface QuickAddTransactionModalProps {
   presetDestinationAccountId?: string;
   /** Deuda a prellenar cuando el movimiento es un pago de tarjeta. */
   presetAmount?: number;
+  /** Frecuencia recurrente inicial al abrir desde la pantalla de Recurrentes. */
+  presetRecurringRule?: 'daily' | 'weekly' | 'monthly';
 }
 
 const formatDateLabel = (date: Date) =>
@@ -152,6 +155,7 @@ export function QuickAddTransactionModal({
   presetAccountId,
   presetDestinationAccountId,
   presetAmount,
+  presetRecurringRule,
 }: QuickAddTransactionModalProps) {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -226,12 +230,7 @@ export function QuickAddTransactionModal({
       setMerchant(editingTransaction.merchant);
       setNewCategory('');
       setCategory(editingTransaction.category);
-      const editRole = sourceRoleFor(editingTransaction.type);
-      const editEligible = accounts.filter((account) => accountSupportsMovement(account.kind, editRole));
-      setAccountId(
-        editingTransaction.accountId ??
-          (editEligible.length === 1 ? editEligible[0].id : undefined),
-      );
+      setAccountId(editingTransaction.accountId);
       setDestinationAccountId(
         editingTransaction.destinationAccountId ??
           accounts.find(
@@ -260,7 +259,7 @@ export function QuickAddTransactionModal({
       presetAccountId && eligibleSources.some((account) => account.id === presetAccountId)
         ? presetAccountId
         : undefined;
-    const initialSourceId = presetSource ?? (eligibleSources.length === 1 ? eligibleSources[0].id : undefined);
+    const initialSourceId = presetSource;
     const presetDestination =
       presetDestinationAccountId &&
       presetDestinationAccountId !== initialSourceId &&
@@ -284,7 +283,7 @@ export function QuickAddTransactionModal({
     setDestinationAccountId(paired ? presetDestination : undefined);
     setTransferSlot(null);
     setOccurredAtInput(toLocalDateInput(new Date()));
-    setRecurringRule(undefined);
+    setRecurringRule(presetRecurringRule);
     setCalendarMonth(new Date());
     setShowCalendar(false);
     setEntryCurrency(defaultCurrency);
@@ -292,7 +291,7 @@ export function QuickAddTransactionModal({
     setStep(paired ? 'amount' : 'category');
     setCategoryPicked(paired);
     setDeleteArmed(false);
-  }, [open, draftKey, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId, presetAmount]);
+  }, [open, draftKey, initialType, accounts, editingTransaction, defaultCurrency, presetAccountId, presetDestinationAccountId, presetAmount, presetRecurringRule]);
 
   useEffect(() => {
     if (!open || entryCurrency === defaultCurrency) {
@@ -384,12 +383,7 @@ export function QuickAddTransactionModal({
       return;
     }
     const presetOk = !!presetAccountId && sourceAccounts.some((account) => account.id === presetAccountId);
-    if (presetOk) {
-      if (accountId !== presetAccountId) setAccountId(presetAccountId);
-      return;
-    }
-    if (!editingTransaction && sourceAccounts.length === 1) {
-      if (accountId !== sourceAccounts[0].id) setAccountId(sourceAccounts[0].id);
+    if (presetOk && !accountId && !editingTransaction) {
       return;
     }
     if (accountId && accountId !== savedId) setAccountId(undefined);
@@ -503,15 +497,11 @@ export function QuickAddTransactionModal({
     if (isPairedMovement(type) && (!accountId || !destinationAccountId || accountId === destinationAccountId)) return;
     if (isPairedMovement(type) && !sourceAccounts.some((account) => account.id === accountId)) return;
     if (isPairedMovement(type) && !destinationAccounts.some((account) => account.id === destinationAccountId)) return;
-    if (!isPairedMovement(type) && sourceAccounts.length > 0 && !sourceAccounts.some((account) => account.id === accountId)) {
-      Alert.alert(
-        'Elige la cuenta',
-        type === 'expense'
-          ? 'Indica de qué cuenta salió este gasto. Una compra con tarjeta o una transferencia no se asigna sola.'
-          : 'Indica a qué cuenta entra este ingreso.',
-      );
-      return;
-    }
+    const validAccountId =
+      accountId && sourceAccounts.some((account) => account.id === accountId) ? accountId : undefined;
+    const resolvedCardId = type === 'expense' && validAccountId ? cardId : paymentCardId;
+    const resolvedPaymentMethod: 'card' | 'transfer' | 'cash' =
+      type === 'expense' && resolvedCardId ? 'card' : validAccountId ? 'transfer' : 'cash';
     const persisted = resolvePersistedAmount(entryAmount);
     if (!persisted) return;
     const selectedDate = parseLocalDateInput(occurredAtInput) ?? new Date();
@@ -558,10 +548,10 @@ export function QuickAddTransactionModal({
         exchangeRate: persisted.exchangeRate,
         category: isPairedMovement(type) ? pairedCategory : category,
         merchant: normalizedMerchant,
-        accountId,
+        accountId: validAccountId,
         destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
-        cardId: type === 'expense' ? cardId : paymentCardId,
-        paymentMethod: type === 'expense' && cardId ? 'card' : 'transfer',
+        cardId: resolvedCardId,
+        paymentMethod: resolvedPaymentMethod,
         occurredAt,
         ...repetition,
       });
@@ -579,10 +569,10 @@ export function QuickAddTransactionModal({
       exchangeRate: persisted.exchangeRate,
       category: isPairedMovement(type) ? pairedCategory : category,
       tags: [],
-      paymentMethod: type === 'expense' && cardId ? 'card' : 'transfer',
+      paymentMethod: resolvedPaymentMethod,
       merchant: normalizedMerchant,
-      accountId,
-      cardId: type === 'expense' ? cardId : paymentCardId,
+      accountId: validAccountId,
+      cardId: resolvedCardId,
       destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
       occurredAt,
       source: 'manual',
@@ -797,12 +787,13 @@ export function QuickAddTransactionModal({
     if (isPairedMovement(type)) setTransferSlot(null);
   };
 
-  const selectAccountFromSheet = (id: string) => {
+  const selectAccountFromSheet = (id?: string) => {
     if (isPairedMovement(type)) {
-      chooseTransferAccount(id);
+      if (id) chooseTransferAccount(id);
       return;
     }
     setAccountId(id);
+    if (!id) setCardId(undefined);
     setAccountSheetOpen(false);
   };
 
@@ -1133,7 +1124,7 @@ export function QuickAddTransactionModal({
               {!isPairedMovement(type) ? (
               <>
               <Text style={[styles.blockTitle, { color: theme.text }]}>
-                {type === 'expense' ? 'Sale de' : 'Entra a'}
+                {type === 'expense' ? 'Sale de (opcional)' : 'Entra a (opcional)'}
               </Text>
               {sourceAccounts.length === 0 ? (
                 <Text style={[styles.bannerHint, { color: theme.textMuted, marginBottom: 8 }]}>
@@ -1155,19 +1146,24 @@ export function QuickAddTransactionModal({
                   style={[styles.accountTrigger, { backgroundColor: theme.card, borderColor: theme.border }]}
                 >
                   {selectedSource ? (
-                    <View style={[styles.accountGlyph, { backgroundColor: selectedSource.color || theme.primary }]}>
+                    <View
+                      style={[
+                        styles.accountGlyph,
+                        { backgroundColor: `${selectedSource.color || theme.primary}1C` },
+                      ]}
+                    >
                       <Ionicons
                         name={
                           (selectedSource.icon ??
                             defaultIconForKind(selectedSource.kind)) as keyof typeof Ionicons.glyphMap
                         }
-                        size={22}
-                        color="#fff"
+                        size={20}
+                        color={selectedSource.color || theme.primary}
                       />
                     </View>
                   ) : (
                     <View style={[styles.accountGlyph, { backgroundColor: `${theme.textMuted}22` }]}>
-                      <Ionicons name="wallet-outline" size={22} color={theme.textMuted} />
+                      <Ionicons name="wallet-outline" size={20} color={theme.textMuted} />
                     </View>
                   )}
                   <View style={styles.accountTriggerBody}>
@@ -1175,11 +1171,25 @@ export function QuickAddTransactionModal({
                       style={[styles.accountTriggerName, { color: selectedSource ? theme.text : theme.textMuted }]}
                       numberOfLines={1}
                     >
-                      {selectedSource?.name ?? 'Elegir cuenta'}
+                      {selectedSource?.name ?? 'Sin cuenta'}
                     </Text>
-                    {selectedSource && isLiabilityKind(selectedSource.kind) ? (
-                      <Text style={[styles.accountSheetMeta, { color: theme.textMuted }]}>Dinero que debo</Text>
-                    ) : null}
+                    {selectedSource ? (
+                      (() => {
+                        const last4 = resolveAccountDisplayLast4(selectedSource, cards);
+                        const parts: string[] = [];
+                        if (isLiabilityKind(selectedSource.kind)) parts.push('Deuda');
+                        if (last4) parts.push(`•••• ${last4}`);
+                        return parts.length > 0 ? (
+                          <Text style={[styles.accountSheetMeta, { color: theme.textMuted }]}>
+                            {parts.join(' · ')}
+                          </Text>
+                        ) : null;
+                      })()
+                    ) : (
+                      <Text style={[styles.accountSheetMeta, { color: theme.textMuted }]}>
+                        Opcional · no afecta saldos
+                      </Text>
+                    )}
                   </View>
                   {selectedSource ? (
                     <Text style={[styles.accountTriggerBalance, { color: theme.text }]} numberOfLines={1}>
@@ -1189,13 +1199,6 @@ export function QuickAddTransactionModal({
                   <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </Pressable>
               )}
-              {sourceAccounts.length > 1 && !selectedSource ? (
-                <Text style={[styles.bannerHint, { color: theme.textMuted, marginBottom: 8 }]}>
-                  {type === 'expense'
-                    ? 'Elige la cuenta de donde salió la plata.'
-                    : 'Elige la cuenta que recibe este ingreso.'}
-                </Text>
-              ) : null}
               </>
               ) : null}
 
@@ -1411,46 +1414,15 @@ export function QuickAddTransactionModal({
                 </Text>
                 <View style={styles.accountSheetClose} />
               </View>
-              {sheetAccounts.length === 0 ? (
-                <Text style={[styles.bannerHint, { color: theme.textMuted, marginTop: 8 }]}>{sheetEmpty}</Text>
-              ) : (
-                <ScrollView
-                  style={styles.accountSheetList}
-                  showsVerticalScrollIndicator={false}
-                  bounces={false}
-                >
-                  {sheetAccounts.map((account) => {
-                    const selected = sheetSelectedId === account.id;
-                    const iconName = (account.icon ??
-                      defaultIconForKind(account.kind)) as keyof typeof Ionicons.glyphMap;
-                    return (
-                      <Pressable
-                        key={account.id}
-                        onPress={() => selectAccountFromSheet(account.id)}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        accessibilityLabel={`${account.name}, ${accountMoneyLabel(account, holdings)}`}
-                        style={[styles.accountSheetRow, selected && { backgroundColor: `${theme.primary}14` }]}
-                      >
-                        <View style={[styles.accountGlyph, { backgroundColor: account.color || theme.primary }]}>
-                          <Ionicons name={iconName} size={22} color="#fff" />
-                        </View>
-                        <Text style={[styles.accountSheetName, { color: theme.text }]} numberOfLines={1}>
-                          {account.name}
-                        </Text>
-                        <View style={styles.accountSheetMoney}>
-                          {isLiabilityKind(account.kind) ? (
-                            <Text style={[styles.accountSheetMeta, { color: theme.textMuted }]}>Dinero que debo</Text>
-                          ) : null}
-                          <Text style={[styles.accountSheetBalance, { color: theme.text }]} numberOfLines={1}>
-                            {accountMoneyLabel(account, holdings)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              )}
+              <AccountPickerList
+                accounts={sheetAccounts}
+                cards={cards}
+                holdings={holdings}
+                selectedId={sheetSelectedId}
+                allowNone={!isPairedMovement(type)}
+                emptyMessage={sheetEmpty}
+                onSelect={(selectedId) => selectAccountFromSheet(selectedId)}
+              />
             </View>
           </View>
         ) : null}

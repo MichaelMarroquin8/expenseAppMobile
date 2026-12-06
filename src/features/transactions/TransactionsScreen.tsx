@@ -12,9 +12,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
-import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
+import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
-import type { Theme } from '../../core/theme/tokens';
+import { tabularNums, type Theme } from '../../core/theme/tokens';
 import { formatMoney, formatShortDate, monthKey, monthKeyFromIso } from '../../core/utils/format';
 import { isBalanceAdjustment } from '../../domain/accounts';
 import type { Transaction } from '../../domain/models';
@@ -33,7 +33,7 @@ interface DaySection {
 }
 
 const DAY_FORMATTER = new Intl.DateTimeFormat('es-CO', {
-  weekday: 'long',
+  weekday: 'short',
   day: 'numeric',
   month: 'short',
 });
@@ -58,18 +58,20 @@ const shiftMonthKey = (key: string, delta: number) => {
   return monthKey(new Date(year, month - 1 + delta, 1));
 };
 
-const FILTER_OPTIONS = [
+const FILTER_OPTIONS: ReadonlyArray<{ id: MovementFilter; label: string }> = [
+  { id: 'all', label: 'Todos' },
   { id: 'expense', label: 'Gastos' },
   { id: 'income', label: 'Ingresos' },
   { id: 'transfer', label: 'Movim.' },
   { id: 'card_payment', label: 'Pagos' },
-] as const;
+];
 
 interface TransactionRowProps {
   tx: Transaction;
   accountName: string | undefined;
   currency: string;
   theme: Theme;
+  isFirst: boolean;
   isLast: boolean;
   onRowOpened: (close: () => void) => void;
   onPress: (tx: Transaction) => void;
@@ -82,6 +84,7 @@ const TransactionRow = memo(function TransactionRow({
   accountName,
   currency,
   theme,
+  isFirst,
   isLast,
   onRowOpened,
   onPress,
@@ -96,6 +99,7 @@ const TransactionRow = memo(function TransactionRow({
       style={[
         styles.sectionRowWrap,
         { backgroundColor: theme.card, borderColor: theme.border },
+        isFirst && styles.sectionRowFirst,
         isLast && styles.sectionRowLast,
       ]}
     >
@@ -111,13 +115,14 @@ const TransactionRow = memo(function TransactionRow({
             {tx.merchant}
           </Text>
           <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
-            {tx.category} • {formatShortDate(tx.occurredAt)} • {accountName ?? tx.source}
+            {tx.category} · {formatShortDate(tx.occurredAt)}
+            {accountName ? ` · ${accountName}` : ''}
             {tx.originalCurrency && tx.originalAmount != null && tx.originalCurrency !== tx.currency
-              ? ` • ${formatMoney(tx.originalAmount, tx.originalCurrency)}`
+              ? ` · ${formatMoney(tx.originalAmount, tx.originalCurrency)}`
               : ''}
           </Text>
         </View>
-        <Text style={[styles.value, { color: amountColor }]}>
+        <Text style={[styles.value, tabularNums, { color: amountColor }]}>
           {tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}
           {formatMoney(tx.amount, currency)}
         </Text>
@@ -274,22 +279,16 @@ export function TransactionsScreen() {
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: DaySection }) => (
-      <View
-        style={[
-          styles.sectionHeaderWrap,
-          { backgroundColor: theme.card, borderColor: theme.border },
-        ]}
-      >
-        <View style={styles.dayHeader}>
-          <Text style={[styles.dayTitle, { color: theme.text }]}>{section.label}</Text>
-          <Text style={[styles.dayMeta, { color: theme.textMuted }]}>
-            Gastos: {formatMoney(section.dayExpense, currency)} • Ingresos:{' '}
-            {formatMoney(section.dayIncome, currency)}
-          </Text>
-        </View>
+      <View style={styles.dayHeader}>
+        <Text style={[styles.dayTitle, { color: theme.textMuted }]}>{section.label}</Text>
+        <Text style={[styles.dayMeta, tabularNums, { color: theme.textMuted }]}>
+          {section.dayExpense > 0 ? `-${formatMoney(section.dayExpense, currency)}` : ''}
+          {section.dayExpense > 0 && section.dayIncome > 0 ? '  ·  ' : ''}
+          {section.dayIncome > 0 ? `+${formatMoney(section.dayIncome, currency)}` : ''}
+        </Text>
       </View>
     ),
-    [currency, theme.border, theme.card, theme.text, theme.textMuted],
+    [currency, theme.textMuted],
   );
 
   const renderItem = useCallback(
@@ -299,6 +298,7 @@ export function TransactionsScreen() {
         accountName={item.accountId ? accountNamesById.get(item.accountId) : undefined}
         currency={currency}
         theme={theme}
+        isFirst={index === 0}
         isLast={index === section.data.length - 1}
         onRowOpened={handleRowOpened}
         onPress={handleOpenDetail}
@@ -311,12 +311,7 @@ export function TransactionsScreen() {
 
   const listHeader = (
     <View>
-      <View style={styles.headerCopy}>
-        <Text style={[styles.headerTitle, { color: theme.text }]}>Movimientos</Text>
-        <Text style={[styles.headerSubtitle, { color: theme.textMuted }]}>
-          El libro del mes que elijas
-        </Text>
-      </View>
+      <SectionTitle title="Movimientos" />
 
       <ScrollView
         horizontal
@@ -334,14 +329,14 @@ export function TransactionsScreen() {
               <Text
                 style={[
                   styles.periodLabel,
-                  { color: active ? theme.primary : theme.textMuted },
+                  { color: active ? theme.text : theme.textMuted },
                   active && styles.periodLabelActive,
                 ]}
               >
                 {option.label}
               </Text>
               {active ? (
-                <View style={[styles.periodUnderline, { backgroundColor: theme.primary }]} />
+                <View style={[styles.periodUnderline, { backgroundColor: theme.text }]} />
               ) : null}
             </Pressable>
           );
@@ -358,7 +353,7 @@ export function TransactionsScreen() {
           >
             <Ionicons
               name="chevron-back"
-              size={20}
+              size={18}
               color={canGoPrev ? theme.text : theme.textMuted}
             />
           </Pressable>
@@ -371,89 +366,88 @@ export function TransactionsScreen() {
           >
             <Ionicons
               name="chevron-forward"
-              size={20}
+              size={18}
               color={canGoNext ? theme.text : theme.textMuted}
             />
           </Pressable>
         </View>
 
-        <View style={styles.summaryRow}>
+        <View style={[styles.summaryRow, { borderTopColor: theme.border }]}>
           <View style={styles.summaryItem}>
             <Text style={[styles.summaryCaption, { color: theme.textMuted }]}>Gastos</Text>
-            <Text style={[styles.summaryValue, { color: theme.danger }]}>
+            <Text style={[styles.summaryValue, tabularNums, { color: theme.danger }]} numberOfLines={1}>
               {formatMoney(monthSummary.totalExpense, currency)}
             </Text>
           </View>
           <View style={styles.summaryItem}>
             <Text style={[styles.summaryCaption, { color: theme.textMuted }]}>Ingresos</Text>
-            <Text style={[styles.summaryValue, { color: theme.success }]}>
+            <Text style={[styles.summaryValue, tabularNums, { color: theme.success }]} numberOfLines={1}>
               {formatMoney(monthSummary.totalIncome, currency)}
             </Text>
           </View>
           <View style={styles.summaryItem}>
-            <Text style={[styles.summaryCaption, { color: theme.textMuted }]}>Saldo</Text>
-            <Text style={[styles.summaryValue, { color: theme.text }]}>
+            <Text style={[styles.summaryCaption, { color: theme.textMuted }]}>Balance</Text>
+            <Text
+              style={[
+                styles.summaryValue,
+                tabularNums,
+                { color: monthSummary.net >= 0 ? theme.text : theme.danger },
+              ]}
+              numberOfLines={1}
+            >
               {formatMoney(monthSummary.net, currency)}
             </Text>
           </View>
         </View>
+      </PremiumCard>
 
-        <View style={styles.segmentGroup}>
-          <Pressable
-            onPress={() => setMovementFilter('all')}
-            style={[
-              styles.segmentChipFull,
-              { borderColor: theme.border },
-              movementFilter === 'all' && {
-                backgroundColor: theme.primary,
-                borderColor: theme.primary,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.segmentText,
-                { color: movementFilter === 'all' ? '#fff' : theme.text },
-              ]}
-            >
-              Todos
-            </Text>
-          </Pressable>
-          <View style={styles.segmentRow}>
-            {FILTER_OPTIONS.map((item) => (
-              <Pressable
-                key={item.id}
-                onPress={() => setMovementFilter(item.id)}
-                style={[
-                  styles.segmentChip,
-                  { borderColor: theme.border },
-                  movementFilter === item.id && {
-                    backgroundColor: theme.primary,
-                    borderColor: theme.primary,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.segmentText,
-                    { color: movementFilter === item.id ? '#fff' : theme.text },
-                  ]}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
+      <View style={styles.searchWrap}>
+        <Ionicons name="search-outline" size={16} color={theme.textMuted} style={styles.searchIcon} />
         <Field
-          placeholder="Buscar por comercio o categoría"
-          placeholderTextColor={theme.textMuted}
+          placeholder="Buscar comercio o categoría"
           value={search}
           onChangeText={setSearch}
-          style={[styles.input, styles.inputLast, { color: theme.text, borderColor: theme.border }]}
+          style={[
+            styles.searchInput,
+            { color: theme.text, backgroundColor: theme.card, borderColor: theme.border },
+          ]}
         />
-      </PremiumCard>
+        {search.length > 0 ? (
+          <Pressable hitSlop={8} onPress={() => setSearch('')} style={styles.clearBtn}>
+            <Ionicons name="close-circle" size={16} color={theme.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRow}
+      >
+        {FILTER_OPTIONS.map((item) => {
+          const active = movementFilter === item.id;
+          return (
+            <Pressable
+              key={item.id}
+              onPress={() => setMovementFilter(item.id)}
+              style={[
+                styles.filterPill,
+                { borderColor: active ? theme.text : theme.border },
+                active && { backgroundColor: theme.text },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterText,
+                  { color: active ? theme.background : theme.textMuted },
+                ]}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 
@@ -466,12 +460,12 @@ export function TransactionsScreen() {
         renderItem={renderItem}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
-          <PremiumCard>
+          <View style={[styles.emptyBlock, { borderColor: theme.border }]}>
             <Text style={[styles.emptyText, { color: theme.textMuted }]}>
               No hay movimientos en {monthSummary.monthLabel}
-              {deferredSearch.trim() || movementFilter !== 'all' ? ' con los filtros actuales' : ''}.
+              {deferredSearch.trim() || movementFilter !== 'all' ? ' con esos filtros' : ''}.
             </Text>
-          </PremiumCard>
+          </View>
         }
         stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
@@ -482,7 +476,7 @@ export function TransactionsScreen() {
         removeClippedSubviews
         contentContainerStyle={[
           styles.container,
-          { paddingBottom: Math.max(insets.bottom + 170, 190) },
+          { paddingBottom: Math.max(insets.bottom + 88, 100) },
         ]}
       />
 
@@ -516,18 +510,17 @@ export function TransactionsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 40 },
-  headerCopy: { marginBottom: 12 },
-  headerTitle: { fontSize: 18, fontWeight: '700' },
-  headerSubtitle: { fontSize: 13, marginTop: 2 },
+  container: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+  },
   periodRow: {
-    gap: 18,
-    paddingHorizontal: 4,
-    paddingBottom: 12,
+    gap: 20,
+    paddingBottom: 14,
   },
   periodItem: {
     alignItems: 'center',
-    paddingBottom: 6,
+    paddingBottom: 4,
   },
   periodLabel: {
     fontSize: 14,
@@ -547,61 +540,92 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   monthNavButton: {
     padding: 4,
   },
   monthNavDisabled: {
-    opacity: 0.35,
+    opacity: 0.3,
   },
   monthLabel: {
     textTransform: 'capitalize',
     fontWeight: '700',
-    fontSize: 16,
+    fontSize: 15,
+    letterSpacing: -0.2,
   },
   summaryRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
   },
-  summaryItem: { flex: 1 },
-  summaryCaption: { fontSize: 12 },
-  summaryValue: { fontSize: 16, fontWeight: '700', marginTop: 2 },
-  segmentGroup: { gap: 8, marginBottom: 10 },
-  segmentRow: { flexDirection: 'row', gap: 8 },
-  segmentChip: {
+  summaryItem: {
     flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 9,
-    alignItems: 'center',
   },
-  segmentChipFull: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 9,
-    alignItems: 'center',
+  summaryCaption: {
+    fontSize: 11,
+    fontWeight: '500',
   },
-  segmentText: { fontWeight: '600', fontSize: 12 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  summaryValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    marginTop: 3,
+    letterSpacing: -0.3,
+  },
+  searchWrap: {
+    position: 'relative',
+    justifyContent: 'center',
     marginBottom: 10,
   },
-  inputLast: {
-    marginBottom: 0,
+  searchIcon: {
+    position: 'absolute',
+    left: 13,
+    zIndex: 1,
   },
-  sectionHeaderWrap: {
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+  searchInput: {
     borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 4,
+    borderRadius: 12,
+    paddingLeft: 36,
+    paddingRight: 34,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  clearBtn: {
+    position: 'absolute',
+    right: 12,
+  },
+  filterRow: {
+    gap: 8,
+    paddingBottom: 16,
+  },
+  filterPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  filterText: {
+    fontWeight: '600',
+    fontSize: 12,
+  },
+  dayHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
+  dayTitle: {
+    fontWeight: '600',
+    fontSize: 12,
+    textTransform: 'capitalize',
+    letterSpacing: 0.2,
+  },
+  dayMeta: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   sectionRowWrap: {
     borderLeftWidth: 1,
@@ -609,31 +633,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     overflow: 'hidden',
   },
+  sectionRowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
   sectionRowLast: {
     borderBottomWidth: 1,
-    borderBottomLeftRadius: 18,
-    borderBottomRightRadius: 18,
-    paddingBottom: 6,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
     marginBottom: 14,
   },
-  dayHeader: {
-    marginBottom: 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#94a3b822',
-    paddingBottom: 8,
+  title: {
+    fontWeight: '600',
+    fontSize: 15,
   },
-  dayTitle: {
-    fontWeight: '700',
-    fontSize: 16,
-    textTransform: 'capitalize',
+  movementInfo: {
+    flex: 1,
+    paddingRight: 10,
   },
-  dayMeta: {
-    marginTop: 2,
+  subtitle: {
     fontSize: 12,
+    marginTop: 2,
   },
-  title: { fontWeight: '700', fontSize: 16 },
-  movementInfo: { flex: 1, paddingRight: 8 },
-  subtitle: { fontSize: 12, marginTop: 3, maxWidth: 220 },
-  value: { fontWeight: '700' },
-  emptyText: { fontSize: 13 },
+  value: {
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  emptyBlock: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 16,
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13,
+    textAlign: 'center',
+  },
 });

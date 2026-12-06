@@ -17,7 +17,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#011230"
+        "backgroundColor": "#09090B"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -45,7 +45,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#011230",
+          "backgroundColor": "#09090B",
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain"
         }
@@ -55,7 +55,7 @@
       [
         "expo-notifications",
         {
-          "color": "#011230"
+          "color": "#09090B"
         }
       ]
     ]

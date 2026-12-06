@@ -270,6 +270,25 @@ export const biometricAvailability = async (): Promise<boolean> => {
   }
 };
 
+export const cancelBiometricPrompt = async (): Promise<void> => {
+  if (Platform.OS === 'web') return;
+  try {
+    await LocalAuthentication.cancelAuthenticate();
+  } catch {
+    // Ignorar si no hay ningún prompt activo.
+  }
+};
+
+const runNativeBiometricPrompt = () =>
+  LocalAuthentication.authenticateAsync({
+    promptMessage: 'Desbloquea tus finanzas',
+    promptSubtitle: 'Usa tu huella o biometría',
+    cancelLabel: 'Usar PIN',
+    disableDeviceFallback: true,
+    biometricsSecurityLevel: 'weak',
+    requireConfirmation: false,
+  });
+
 export const promptBiometric = async (): Promise<BiometricResult> => {
   if (Platform.OS === 'web') {
     return { status: 'unavailable', message: 'Biometría no disponible en web.' };
@@ -279,16 +298,24 @@ export const promptBiometric = async (): Promise<BiometricResult> => {
     if (!available) {
       return { status: 'unavailable', message: 'Biometría no configurada en este dispositivo.' };
     }
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Desbloquea tus finanzas',
-      cancelLabel: 'Usar PIN',
-      disableDeviceFallback: true,
-    });
+
+    let result = await runNativeBiometricPrompt();
+
+    // Si quedó una instancia previa detaching en AndroidX BiometricPrompt, cancelar y reintentar una vez.
+    if (!result.success && result.error === 'app_cancel') {
+      await cancelBiometricPrompt();
+      await new Promise<void>((resolve) => setTimeout(resolve, 180));
+      result = await runNativeBiometricPrompt();
+    }
+
     if (result.success) return { status: 'success' };
 
     const code = result.error;
-    if (code === 'user_cancel' || code === 'system_cancel' || code === 'app_cancel' || code === 'user_fallback') {
+    if (code === 'user_cancel' || code === 'user_fallback' || code === 'system_cancel') {
       return { status: 'cancelled' };
+    }
+    if (code === 'app_cancel') {
+      return { status: 'failed', message: 'El lector biométrico está ocupado. Intenta de nuevo o usa tu PIN.' };
     }
     if (code === 'lockout') {
       return { status: 'lockout', message: 'Biometría bloqueada temporalmente. Usa tu PIN.' };

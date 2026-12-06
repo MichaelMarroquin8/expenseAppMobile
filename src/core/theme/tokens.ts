@@ -11,30 +11,39 @@ export interface Theme {
   border: string;
 }
 
+/**
+ * Paleta Mercury: papel arquitectónico cálido de día, grafito obsidiana neutro de noche.
+ * Bordes hairline translúcidos y un solo acento cobalto sobrio.
+ */
 export const lightTheme: Theme = {
-  background: '#F5F7FB',
+  background: '#F6F6F4',
   surface: '#FFFFFF',
   card: '#FFFFFF',
-  text: '#0F172A',
-  textMuted: '#64748B',
-  primary: '#2563EB',
-  success: '#10B981',
-  warning: '#F59E0B',
-  danger: '#EF4444',
-  border: '#E2E8F0',
+  text: '#111114',
+  textMuted: '#6B6B76',
+  primary: '#2B5CE6',
+  success: '#0E9F6E',
+  warning: '#C27803',
+  danger: '#DC4C4C',
+  border: 'rgba(17, 17, 20, 0.08)',
 };
 
 export const darkTheme: Theme = {
-  background: '#020617',
-  surface: '#0B1220',
-  card: '#111827',
-  text: '#E2E8F0',
-  textMuted: '#94A3B8',
-  primary: '#60A5FA',
-  success: '#34D399',
-  warning: '#FBBF24',
-  danger: '#F87171',
-  border: '#1E293B',
+  background: '#09090B',
+  surface: '#111114',
+  card: '#16161A',
+  text: '#F4F4F5',
+  textMuted: '#8E8E98',
+  primary: '#5E8BFF',
+  success: '#30C48D',
+  warning: '#E5A93B',
+  danger: '#F06A6A',
+  border: 'rgba(255, 255, 255, 0.08)',
+};
+
+/** Estilo compartido para alinear cifras financieras verticalmente. */
+export const tabularNums = {
+  fontVariant: ['tabular-nums'] as ['tabular-nums'],
 };
 
 /**
@@ -42,12 +51,12 @@ export const darkTheme: Theme = {
  * No incluye verde, ámbar ni rojo: esos colores nombran el estado del dinero.
  */
 export const inkSeries = [
-  '#1E3A8A',
-  '#1D4ED8',
-  '#2563EB',
-  '#3B82F6',
-  '#0369A1',
+  '#2B5CE6',
+  '#5E8BFF',
+  '#4F46E5',
   '#0284C7',
-  '#334155',
+  '#0D9488',
+  '#7C3AED',
   '#64748B',
+  '#3F3F46',
 ] as const;

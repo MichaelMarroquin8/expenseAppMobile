@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
-import { Field, PremiumCard, Screen } from '../../components/ui';
+import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import {
   formatAmountInput,
@@ -96,10 +96,12 @@ export function AccountDetailScreen() {
   const transactions = useFinanceStore((state) => state.transactions);
   const settingsCurrency = useFinanceStore((state) => state.settings.currency);
   const addTransaction = useFinanceStore((state) => state.addTransaction);
+  const deleteAccount = useFinanceStore((state) => state.deleteAccount);
 
   const account = accounts.find((item) => item.id === route.params.accountId);
   const [selectedMonthKey, setSelectedMonthKey] = useState(() => monthKey());
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [adjustRaw, setAdjustRaw] = useState('');
   const adjustInputRef = useRef<TextInput>(null);
   const [composeOpen, setComposeOpen] = useState(false);
@@ -120,25 +122,36 @@ export function AccountDetailScreen() {
       title: 'Detalles',
       headerRight: () =>
         account ? (
-          <Pressable
-            onPress={() => {
-              if (normalizeAccountKind(account.kind) === 'credit_card') {
-                const card = cards.find((item) => item.accountId === account.id);
-                navigation.navigate('CardForm', { accountId: account.id, cardId: card?.id });
-                return;
-              }
-              navigation.navigate('AccountForm', { accountId: account.id });
-            }}
-            hitSlop={10}
-            style={styles.headerBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Editar cuenta"
-          >
-            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={() => setDeleteOpen(true)}
+              hitSlop={10}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Eliminar cuenta"
+            >
+              <Ionicons name="trash-outline" size={20} color={theme.danger} />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                if (normalizeAccountKind(account.kind) === 'credit_card') {
+                  const card = cards.find((item) => item.accountId === account.id);
+                  navigation.navigate('CardForm', { accountId: account.id, cardId: card?.id });
+                  return;
+                }
+                navigation.navigate('AccountForm', { accountId: account.id });
+              }}
+              hitSlop={10}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Editar cuenta"
+            >
+              <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
+            </Pressable>
+          </View>
         ) : null,
     });
-  }, [account, cards, navigation, theme.text]);
+  }, [account, cards, navigation, theme.danger, theme.text]);
 
   const investment = account ? isInvestmentKind(account.kind) : false;
   const receivable = account ? isReceivableKind(account.kind) : false;
@@ -167,8 +180,8 @@ export function AccountDetailScreen() {
     return summarizePositions(account, holdings, toBase, settingsCurrency);
   }, [account, holdings, investment, rates, settingsCurrency]);
 
-  const currency = portfolio?.currency ?? (account ? getAccountDisplayCurrency(account) : settingsCurrency);
-  const balance = portfolio?.amount ?? (account ? getAccountDisplayValue(account) : 0);
+  const currency = account ? getAccountDisplayCurrency(account) : settingsCurrency;
+  const balance = account ? getAccountDisplayValue(account) : 0;
   const currentMonthKey = monthKey();
   const previousMonthKey = shiftMonthKey(selectedMonthKey, -1);
   const nextMonthKey = shiftMonthKey(selectedMonthKey, 1);
@@ -230,10 +243,6 @@ export function AccountDetailScreen() {
   const iconName = (account.icon ?? 'wallet-outline') as keyof typeof Ionicons.glyphMap;
 
   const openAdjust = () => {
-    if (investment) {
-      navigation.navigate('AccountForm', { accountId: account.id });
-      return;
-    }
     setAdjustRaw(String(account.balance || ''));
     setAdjustOpen(true);
   };
@@ -316,12 +325,7 @@ export function AccountDetailScreen() {
           </View>
           {investment ? (
             <Text style={[styles.heroHint, { color: theme.textMuted }]}>
-              {portfolio && portfolio.positionCount > 0
-                ? `${portfolio.positionCount === 1 ? '1 acción' : `${portfolio.positionCount} acciones`}${
-                    portfolio.mixed ? ' en varias monedas' : ''
-                  }. `
-                : ''}
-              El valor es la suma de las acciones de esta cuenta. El lápiz edita el bróker, no cada posición.
+              Este saldo es el total de tu cuenta de inversión. Toca el lápiz para ajustarlo manualmente; abajo llevas el desglose por acción.
             </Text>
           ) : null}
           {receivable ? (
@@ -389,7 +393,18 @@ export function AccountDetailScreen() {
                     <Text
                       style={[
                         styles.movementAmount,
-                        { color: delta > 0 ? theme.success : theme.text },
+                        {
+                          color:
+                            tx.type === 'expense'
+                              ? theme.danger
+                              : tx.type === 'income'
+                                ? theme.success
+                                : delta > 0
+                                  ? theme.success
+                                  : delta < 0
+                                    ? theme.danger
+                                    : theme.text,
+                        },
                       ]}
                     >
                       {delta > 0 ? '+' : delta < 0 ? '−' : ''}
@@ -432,14 +447,14 @@ export function AccountDetailScreen() {
         accessibilityLabel="Nuevo movimiento"
         style={[
           styles.fab,
-          { backgroundColor: theme.primary, bottom: Math.max(insets.bottom, 16) + 16 },
+          { backgroundColor: theme.text, bottom: Math.max(insets.bottom, 16) + 16 },
         ]}
         onPress={() => {
           setEditingTx(null);
           setComposeOpen(true);
         }}
       >
-        <Ionicons name="add" size={28} color={theme.surface} />
+        <Ionicons name="add" size={28} color={theme.background} />
       </Pressable>
 
       <QuickAddTransactionModal
@@ -501,6 +516,22 @@ export function AccountDetailScreen() {
           />
         </View>
       </Modal>
+      <ConfirmModal
+        open={deleteOpen}
+        title={normalizeAccountKind(account.kind) === 'credit_card' ? 'Eliminar tarjeta' : 'Eliminar cuenta'}
+        message={
+          normalizeAccountKind(account.kind) === 'credit_card'
+            ? `¿Eliminar “${account.name}”? Se eliminará la tarjeta y su cuenta de crédito. El historial de movimientos se conserva.`
+            : `¿Eliminar “${account.name}”? El historial de movimientos se conserva.`
+        }
+        confirmLabel="Eliminar"
+        onCancel={() => setDeleteOpen(false)}
+        onConfirm={() => {
+          deleteAccount(account.id);
+          setDeleteOpen(false);
+          navigation.goBack();
+        }}
+      />
     </Screen>
   );
 }
@@ -508,6 +539,7 @@ export function AccountDetailScreen() {
 const styles = StyleSheet.create({
   container: { padding: 16 },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   headerBtn: { paddingHorizontal: 8, paddingVertical: 4 },
   hero: {
     overflow: 'hidden',

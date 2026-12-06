@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { AppState, type AppStateStatus, InteractionManager, StyleSheet, View } from 'react-native';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { LockScreen } from './LockScreen';
 import {
+  cancelBiometricPrompt,
   getLockConfig,
   getLockoutRemainingSeconds,
   hasStoredPin,
@@ -20,6 +21,7 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
 
   // Siempre iniciar en 'checking' (fail-closed) hasta consultar SecureStore directamente.
   const [phase, setPhase] = useState<GatePhase>('checking');
+  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
   const [lockEnabled, setLockEnabled] = useState(false);
   const [biometricAllowed, setBiometricAllowed] = useState(false);
   const [privacyShield, setPrivacyShield] = useState(false);
@@ -97,6 +99,7 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
+      setAppState(nextState);
       if (!lockEnabledRef.current) {
         setPrivacyShield(false);
         return;
@@ -110,6 +113,8 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
       if (nextState === 'background') {
         setPrivacyShield(true);
         autoPromptedRef.current = false;
+        biometricInFlightRef.current = false;
+        void cancelBiometricPrompt();
         setError(null);
         setPhase('locked');
         return;
@@ -121,31 +126,63 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
     return () => subscription.remove();
   }, []);
 
-  const handleBiometricUnlock = useCallback(async () => {
-    if (biometricInFlightRef.current || !biometricAllowed || lockoutSeconds > 0) return;
-    biometricInFlightRef.current = true;
-    try {
-      const outcome = await promptBiometric();
-      if (outcome.status === 'success') {
-        setError(null);
-        setPhase('open');
-        return;
+  const handleBiometricUnlock = useCallback(
+    async (manual = false) => {
+      if (!biometricAllowed || lockoutSeconds > 0) return;
+      if (AppState.currentState !== 'active') return;
+      if (biometricInFlightRef.current) {
+        if (!manual) return;
+        await cancelBiometricPrompt();
+        biometricInFlightRef.current = false;
       }
-      if (outcome.status === 'lockout' || outcome.status === 'failed' || outcome.status === 'unavailable') {
-        setError(outcome.message);
-      }
-    } finally {
-      biometricInFlightRef.current = false;
-    }
-  }, [biometricAllowed, lockoutSeconds]);
 
+      biometricInFlightRef.current = true;
+      if (manual) setError(null);
+      try {
+        const outcome = await promptBiometric();
+        if (outcome.status === 'success') {
+          setError(null);
+          setPhase('open');
+          return;
+        }
+        if (outcome.status === 'lockout' || outcome.status === 'failed' || outcome.status === 'unavailable') {
+          setError(outcome.message);
+        }
+      } finally {
+        biometricInFlightRef.current = false;
+      }
+    },
+    [biometricAllowed, lockoutSeconds],
+  );
+
+  // Solo disparar BiometricPrompt cuando la Activity está realmente en foreground ('active') y con foco.
   useEffect(() => {
-    if (phase !== 'locked' || !biometricAllowed || autoPromptedRef.current || lockoutSeconds > 0) {
+    if (
+      phase !== 'locked' ||
+      appState !== 'active' ||
+      !biometricAllowed ||
+      autoPromptedRef.current ||
+      lockoutSeconds > 0
+    ) {
       return;
     }
-    autoPromptedRef.current = true;
-    void handleBiometricUnlock();
-  }, [biometricAllowed, handleBiometricUnlock, lockoutSeconds, phase]);
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const interaction = InteractionManager.runAfterInteractions(() => {
+      timer = setTimeout(() => {
+        if (cancelled || AppState.currentState !== 'active') return;
+        autoPromptedRef.current = true;
+        void handleBiometricUnlock(false);
+      }, 280);
+    });
+
+    return () => {
+      cancelled = true;
+      interaction.cancel();
+      if (timer) clearTimeout(timer);
+    };
+  }, [appState, biometricAllowed, handleBiometricUnlock, lockoutSeconds, phase]);
 
   const handlePinComplete = useCallback(async (pin: string) => {
     const result = await verifyPin(pin);
@@ -188,7 +225,7 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
         disabled={lockoutSeconds > 0}
         error={error}
         onBiometricPress={() => {
-          void handleBiometricUnlock();
+          void handleBiometricUnlock(true);
         }}
         onComplete={(pin) => {
           void handlePinComplete(pin);

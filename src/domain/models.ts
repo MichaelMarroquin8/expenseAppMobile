@@ -57,6 +57,8 @@ export interface Transaction {
   occurredAt: string;
   recurring: boolean;
   recurringRule?: 'daily' | 'weekly' | 'monthly';
+  /** True cuando el usuario pausó temporalmente este movimiento recurrente sin borrarlo. */
+  recurringPaused?: boolean;
   /** Copia generada a partir de un movimiento recurrente. */
   recurringSourceId?: string;
   /** Periodos YYYY-MM-DD que este movimiento ya generó. Evita recrearlos si se borra la copia. */
@@ -187,7 +189,15 @@ export interface SmsDetection {
   last4?: string;
   /** Últimos 4 de la cuenta de origen, cuando el SMS es una transferencia o un QR. */
   accountLast4?: string;
+  /** Cuenta elegida manualmente desde el Inbox antes de confirmar. */
+  accountId?: string;
+  /** True si el usuario eligió explícitamente confirmar sin cuenta desde el Inbox. */
+  accountCleared?: boolean;
   categoryGuess?: string;
+  /** True si el usuario editó la categoría manualmente en el Inbox. */
+  categoryEdited?: boolean;
+  /** Comercio original detectado por el banco antes de renombrarlo manualmente. */
+  originalMerchant?: string;
   cardId?: string;
   status: 'pending' | 'accepted' | 'discarded';
   duplicate: boolean;

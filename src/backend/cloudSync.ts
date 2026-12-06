@@ -166,6 +166,7 @@ const sanitizeRemoteTransaction = (raw: unknown, fallbackId: string): Transactio
   if (typeof raw.recurringRule === 'string' && VALID_RECURRING_RULES.has(raw.recurringRule)) {
     tx.recurringRule = raw.recurringRule as Transaction['recurringRule'];
   }
+  if (typeof raw.recurringPaused === 'boolean') tx.recurringPaused = raw.recurringPaused;
   if (isStringUpTo(raw.recurringSourceId, 80)) tx.recurringSourceId = raw.recurringSourceId;
   if (Array.isArray(raw.generatedPeriods)) {
     tx.generatedPeriods = raw.generatedPeriods.filter((item): item is string => typeof item === 'string');
@@ -233,6 +234,9 @@ const transactionRuleIssue = (data: Record<string, unknown>): string | null => {
     (typeof data.recurringRule !== 'string' || !VALID_RECURRING_RULES.has(data.recurringRule))
   ) {
     return 'recurringRule';
+  }
+  if ('recurringPaused' in data && typeof data.recurringPaused !== 'boolean') {
+    return 'recurringPaused';
   }
   return null;
 };

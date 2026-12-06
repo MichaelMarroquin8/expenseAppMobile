@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import {
   capDetections,
   extractCardLast4,
+  isTransactionalSms,
   parseSms,
   isLikelyDuplicate,
   isSameAmountAndInstant,
@@ -12,6 +13,7 @@ import {
   SmsRawInput,
 } from '../domain/smsParser';
 import {
+  isTransactionalNotification,
   NotificationRawInput,
   parseWalletNotification,
 } from '../domain/notificationParser';
@@ -20,11 +22,19 @@ import {
   isInvestmentKind,
   isLiabilityKind,
   isReceivableKind,
+  normalizeAccountKind,
   resolveDetectionAccountId,
 } from '../domain/accounts';
-import { learnMerchantRule, matchMerchantRule, sanitizeMerchantRule } from '../domain/merchantRules';
-import { sanitizeTombstone } from '../domain/syncMerge';
+import {
+  learnMerchantRule,
+  matchMerchantRule,
+  mergeMerchantRules,
+  sanitizeMerchantRule,
+} from '../domain/merchantRules';
+import type { SanitizedFinanceBackup } from '../domain/exportFinance';
+import { entityTombstoneId, sanitizeTombstone } from '../domain/syncMerge';
 import { applyMonthlyGoalContributions, catchUpRecurring } from '../domain/automations';
+import { skipMissedPeriodsBefore } from '../domain/recurring';
 import {
   absorbLegacyPositions,
   normalizeInvestmentHolding,
@@ -88,6 +98,23 @@ const unionById = <T extends { id: string }>(primary: T[], secondary: T[]): T[] 
   return Array.from(map.values());
 };
 
+const addTombstones = (
+  existing: TransactionTombstone[],
+  ids: string[],
+  deletedAt = new Date().toISOString(),
+): TransactionTombstone[] => {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (uniqueIds.length === 0) return existing;
+  const idSet = new Set(uniqueIds);
+  return [
+    ...uniqueIds.map((id) => ({ id, deletedAt })),
+    ...existing.filter((item) => !idSet.has(item.id)),
+  ].slice(0, 400);
+};
+
+const removeTombstone = (existing: TransactionTombstone[], id: string): TransactionTombstone[] =>
+  existing.some((item) => item.id === id) ? existing.filter((item) => item.id !== id) : existing;
+
 const sanitizeAccount = (raw: unknown): FinanceAccount | null => {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Partial<FinanceAccount>;
@@ -128,6 +155,8 @@ const mergeDetections = (
     if (!prev) return item;
     // Descartado se queda descartado: el mismo SMS no vuelve a pedir aprobación en cada sync.
     if (prev.status === 'discarded') return prev;
+    // Pendiente conserva las ediciones del usuario (comercio, categoría, cuenta, monto).
+    if (prev.status === 'pending') return prev;
     // Aceptado solo sigue oculto si el gasto sigue en el registro (mismo aviso, o mismo monto y hora).
     if (prev.status === 'accepted' && matchesSavedMovement(prev, transactions)) return prev;
     return { ...item, status: 'pending' as const, duplicate: false };
@@ -181,6 +210,7 @@ interface FinanceState {
   deleteAccount: (id: string) => void;
   upsertHolding: (holding: InvestmentHolding) => void;
   deleteHolding: (id: string) => void;
+  alignInvestmentBalance: (accountId: string, targetBalance: number) => void;
   applyMarketQuotes: (
     quotes: Array<{ symbol: string; price: number; currency: string; asOf: string }>,
   ) => void;
@@ -193,6 +223,7 @@ interface FinanceState {
   deleteReceivablePayment: (debtId: string, paymentId: string) => void;
   alignReceivableBalance: (accountId: string) => void;
   updateTransaction: (id: string, payload: Partial<Transaction>) => void;
+  setRecurringPaused: (id: string, paused: boolean) => void;
   deleteTransaction: (id: string) => void;
   deleteMerchantRule: (id: string) => void;
   setBudget: (budget: Budget) => void;
@@ -206,11 +237,25 @@ interface FinanceState {
   processNotificationBatch: (notifications: NotificationRawInput[]) => void;
   updateSmsDetection: (
     detectionId: string,
-    payload: Partial<Pick<SmsDetection, 'amount' | 'merchant' | 'categoryGuess'>>,
+    payload: Partial<
+      Pick<
+        SmsDetection,
+        | 'amount'
+        | 'merchant'
+        | 'categoryGuess'
+        | 'categoryEdited'
+        | 'accountId'
+        | 'accountCleared'
+        | 'direction'
+        | 'originalMerchant'
+      >
+    >,
   ) => void;
   acceptSms: (detectionId: string, accountId?: string) => void;
   discardSms: (detectionId: string) => void;
   updateSettings: (settings: Partial<AppSettings>) => void;
+  /** Restaura un respaldo JSON validado en modo reemplazar o combinar sin alterar PIN/biometría local. */
+  restoreFromBackup: (backup: SanitizedFinanceBackup, mode: 'replace' | 'merge') => void;
   /** Limpia los datos locales al cambiar a otro uid en el mismo dispositivo. */
   resetLocalDataForAccountSwitch: () => void;
 }
@@ -366,8 +411,8 @@ const applyAccountMovement = (
       return accounts;
     }
     const factor = mode === 'apply' ? 1 : -1;
+    const nowIso = new Date().toISOString();
     return accounts.map((account) => {
-      if (isInvestmentKind(account.kind)) return account;
       if (account.id === transaction.accountId) {
         // Salida de pasivo = más deuda (avance); salida de activo = menos saldo.
         const delta = isLiabilityKind(account.kind)
@@ -376,6 +421,7 @@ const applyAccountMovement = (
         return {
           ...account,
           balance: clampAccountBalance(account, account.balance + delta),
+          updatedAt: nowIso,
         };
       }
       if (account.id === transaction.destinationAccountId) {
@@ -386,6 +432,7 @@ const applyAccountMovement = (
         return {
           ...account,
           balance: clampAccountBalance(account, account.balance + delta),
+          updatedAt: nowIso,
         };
       }
       return account;
@@ -393,8 +440,9 @@ const applyAccountMovement = (
   }
 
   if (!transaction.accountId) return accounts;
+  const nowIso = new Date().toISOString();
   return accounts.map((account) => {
-    if (account.id !== transaction.accountId || isInvestmentKind(account.kind)) return account;
+    if (account.id !== transaction.accountId) return account;
     // En pasivos (TC), un gasto aumenta la deuda; un ingreso/pago la reduce.
     let direction = transaction.type === 'expense' ? -1 : 1;
     if (isLiabilityKind(account.kind)) {
@@ -404,6 +452,7 @@ const applyAccountMovement = (
     return {
       ...account,
       balance: clampAccountBalance(account, account.balance + signedAmount),
+      updatedAt: nowIso,
     };
   });
 };
@@ -529,14 +578,37 @@ export const useFinanceStore = create<FinanceState>()(
           return {
             holdings,
             accounts: [...state.accounts.filter((item) => item.id !== account.id), stored],
+            transactionTombstones: removeTombstone(
+              state.transactionTombstones,
+              entityTombstoneId('acc', account.id),
+            ),
           };
         }),
       deleteAccount: (id) =>
-        set((state) => ({
-          accounts: state.accounts.filter((item) => item.id !== id),
-          receivables: state.receivables.filter((debt) => debt.accountId !== id),
-          holdings: state.holdings.filter((holding) => holding.accountId !== id),
-        })),
+        set((state) => {
+          const target = state.accounts.find((item) => item.id === id);
+          const isCreditCardAccount = target ? normalizeAccountKind(target.kind) === 'credit_card' : false;
+          const removedCards = isCreditCardAccount
+            ? state.cards.filter((card) => card.cardType === 'credit' && card.accountId === id)
+            : [];
+          const removedDebts = state.receivables.filter((debt) => debt.accountId === id);
+          const removedHoldings = state.holdings.filter((holding) => holding.accountId === id);
+          const tombstoneIds = [
+            entityTombstoneId('acc', id),
+            ...removedCards.map((card) => entityTombstoneId('card', card.id)),
+            ...removedDebts.map((debt) => entityTombstoneId('debt', debt.id)),
+            ...removedHoldings.map((holding) => entityTombstoneId('holding', holding.id)),
+          ];
+          return {
+            accounts: state.accounts.filter((item) => item.id !== id),
+            receivables: state.receivables.filter((debt) => debt.accountId !== id),
+            holdings: state.holdings.filter((holding) => holding.accountId !== id),
+            cards: isCreditCardAccount
+              ? state.cards.filter((card) => !(card.cardType === 'credit' && card.accountId === id))
+              : state.cards,
+            transactionTombstones: addTombstones(state.transactionTombstones, tombstoneIds),
+          };
+        }),
       upsertHolding: (holding) =>
         set((state) => {
           const normalized = normalizeInvestmentHolding(holding);
@@ -552,6 +624,10 @@ export const useFinanceStore = create<FinanceState>()(
             accounts: state.accounts.map((item) =>
               item.id === account.id ? syncInvestmentAccount(item, holdings) : item,
             ),
+            transactionTombstones: removeTombstone(
+              state.transactionTombstones,
+              entityTombstoneId('holding', normalized.id),
+            ),
           };
         }),
       deleteHolding: (id) =>
@@ -559,19 +635,22 @@ export const useFinanceStore = create<FinanceState>()(
           const holding = state.holdings.find((item) => item.id === id);
           if (!holding) return state;
           const holdings = state.holdings.filter((item) => item.id !== id);
-          const stillThere = holdings.some((item) => item.accountId === holding.accountId);
           return {
             holdings,
-            accounts: state.accounts.map((item) => {
-              if (item.id !== holding.accountId) return item;
-              if (stillThere) return syncInvestmentAccount(item, holdings);
-              const cleared: FinanceAccount = { ...item, balance: 0 };
-              delete cleared.symbol;
-              delete cleared.quantity;
-              delete cleared.lastPrice;
-              delete cleared.priceCurrency;
-              delete cleared.priceUpdatedAt;
-              return cleared;
+            transactionTombstones: addTombstones(state.transactionTombstones, [
+              entityTombstoneId('holding', id),
+            ]),
+          };
+        }),
+      alignInvestmentBalance: (accountId, targetBalance) =>
+        set((state) => {
+          if (!Number.isFinite(targetBalance) || targetBalance < 0) return state;
+          const nextBalance = roundMoney(targetBalance);
+          const updatedAt = new Date().toISOString();
+          return {
+            accounts: state.accounts.map((account) => {
+              if (account.id !== accountId || !isInvestmentKind(account.kind)) return account;
+              return { ...account, balance: nextBalance, updatedAt };
             }),
           };
         }),
@@ -610,6 +689,10 @@ export const useFinanceStore = create<FinanceState>()(
               ...next,
             ],
             accounts: syncReceivableAccounts(state.accounts, normalized.accountId, previous, next),
+            transactionTombstones: removeTombstone(
+              state.transactionTombstones,
+              entityTombstoneId('debt', normalized.id),
+            ),
           };
         }),
       deleteReceivableDebt: (id) =>
@@ -621,6 +704,9 @@ export const useFinanceStore = create<FinanceState>()(
           return {
             receivables: state.receivables.filter((item) => item.id !== id),
             accounts: syncReceivableAccounts(state.accounts, debt.accountId, previous, next),
+            transactionTombstones: addTombstones(state.transactionTombstones, [
+              entityTombstoneId('debt', id),
+            ]),
           };
         }),
       addReceivablePayment: (debtId, payment) =>
@@ -706,6 +792,26 @@ export const useFinanceStore = create<FinanceState>()(
             smsDetections: reconcileDetections(state.smsDetections, transactions),
           };
         }),
+      setRecurringPaused: (id, paused) =>
+        set((state) => {
+          const target = state.transactions.find((tx) => tx.id === id);
+          if (!target || !target.recurring || !target.recurringRule || target.recurringSourceId) {
+            return state;
+          }
+          const updatedAt = new Date().toISOString();
+          const generatedPeriods = paused
+            ? target.generatedPeriods
+            : skipMissedPeriodsBefore(target, new Date());
+          const updated: Transaction = {
+            ...target,
+            recurringPaused: paused,
+            generatedPeriods,
+            updatedAt,
+          };
+          return {
+            transactions: state.transactions.map((tx) => (tx.id === id ? updated : tx)),
+          };
+        }),
       deleteMerchantRule: (id) =>
         set((state) => ({
           merchantRules: state.merchantRules.map((rule) =>
@@ -738,18 +844,32 @@ export const useFinanceStore = create<FinanceState>()(
       setBudget: (budget) =>
         set((state) => ({
           budgets: [...state.budgets.filter((item) => item.id !== budget.id), budget],
+          transactionTombstones: removeTombstone(
+            state.transactionTombstones,
+            entityTombstoneId('budget', budget.id),
+          ),
         })),
       deleteBudget: (id) =>
         set((state) => ({
           budgets: state.budgets.filter((item) => item.id !== id),
+          transactionTombstones: addTombstones(state.transactionTombstones, [
+            entityTombstoneId('budget', id),
+          ]),
         })),
       upsertGoal: (goal) =>
         set((state) => ({
           goals: [...state.goals.filter((item) => item.id !== goal.id), goal],
+          transactionTombstones: removeTombstone(
+            state.transactionTombstones,
+            entityTombstoneId('goal', goal.id),
+          ),
         })),
       deleteGoal: (id) =>
         set((state) => ({
           goals: state.goals.filter((item) => item.id !== id),
+          transactionTombstones: addTombstones(state.transactionTombstones, [
+            entityTombstoneId('goal', id),
+          ]),
         })),
       addGoalContribution: (goalId, amount) =>
         set((state) => ({
@@ -762,15 +882,39 @@ export const useFinanceStore = create<FinanceState>()(
       upsertCard: (card) =>
         set((state) => ({
           cards: [...state.cards.filter((item) => item.id !== card.id), card],
+          transactionTombstones: removeTombstone(
+            state.transactionTombstones,
+            entityTombstoneId('card', card.id),
+          ),
         })),
       deleteCard: (id) =>
-        set((state) => ({
-          cards: state.cards.filter((item) => item.id !== id),
-        })),
+        set((state) => {
+          const target = state.cards.find((item) => item.id === id);
+          const linkedAccount =
+            target?.cardType === 'credit' && target.accountId
+              ? state.accounts.find(
+                  (acc) => acc.id === target.accountId && normalizeAccountKind(acc.kind) === 'credit_card',
+                )
+              : undefined;
+          const tombstoneIds = [
+            entityTombstoneId('card', id),
+            ...(linkedAccount ? [entityTombstoneId('acc', linkedAccount.id)] : []),
+          ];
+          return {
+            cards: state.cards.filter((item) => item.id !== id),
+            accounts: linkedAccount
+              ? state.accounts.filter((acc) => acc.id !== linkedAccount.id)
+              : state.accounts,
+            transactionTombstones: addTombstones(state.transactionTombstones, tombstoneIds),
+          };
+        }),
       processSmsBatch: (messages) =>
         set((state) => {
-          const detections = messages.map((input) => {
+          const detections: SmsDetection[] = [];
+          for (const input of messages) {
+            if (!isTransactionalSms(input.message)) continue;
             const parsed = parseSms(input);
+            if (!parsed.amount || parsed.amount <= 0) continue;
             const card = parsed.accountLast4
               ? undefined
               : state.cards.find((item) => item.last4 === parsed.last4);
@@ -786,20 +930,24 @@ export const useFinanceStore = create<FinanceState>()(
               status: 'pending',
               duplicate: false,
             };
-            return {
+            detections.push({
               ...candidate,
               duplicate: isLikelyDuplicate(candidate, state.transactions, state.smsDetections),
-            };
-          });
+            });
+          }
 
+          if (detections.length === 0) return state;
           return {
             smsDetections: mergeDetections(detections, state.smsDetections, state.transactions),
           };
         }),
       processNotificationBatch: (notifications) =>
         set((state) => {
-          const detections = notifications.map((input) => {
+          const detections: SmsDetection[] = [];
+          for (const input of notifications) {
+            if (!isTransactionalNotification(input)) continue;
             const parsed = parseWalletNotification(input);
+            if (!parsed.amount || parsed.amount <= 0) continue;
             const card = state.cards.find((item) => item.last4 === parsed.last4);
             const candidate: SmsDetection = {
               ...parsed,
@@ -813,12 +961,13 @@ export const useFinanceStore = create<FinanceState>()(
               status: 'pending',
               duplicate: false,
             };
-            return {
+            detections.push({
               ...candidate,
               duplicate: isLikelyDuplicate(candidate, state.transactions, state.smsDetections),
-            };
-          });
+            });
+          }
 
+          if (detections.length === 0) return state;
           return {
             smsDetections: mergeDetections(detections, state.smsDetections, state.transactions),
           };
@@ -826,7 +975,27 @@ export const useFinanceStore = create<FinanceState>()(
       updateSmsDetection: (detectionId, payload) =>
         set((state) => ({
           smsDetections: reconcileDetections(
-            state.smsDetections.map((item) => (item.id === detectionId ? { ...item, ...payload } : item)),
+            state.smsDetections.map((item) => {
+              if (item.id !== detectionId) return item;
+              const next: SmsDetection = { ...item, ...payload };
+              if (
+                typeof payload.merchant === 'string' &&
+                !item.originalMerchant &&
+                item.merchant &&
+                item.merchant.trim() !== payload.merchant.trim()
+              ) {
+                next.originalMerchant = item.merchant;
+              }
+              if (typeof payload.categoryGuess === 'string' && payload.categoryEdited === undefined) {
+                next.categoryEdited = true;
+              }
+              if (payload.accountCleared === true) {
+                next.accountId = undefined;
+              } else if (typeof payload.accountId === 'string' && payload.accountId) {
+                next.accountCleared = false;
+              }
+              return next;
+            }),
             state.transactions,
           ),
         })),
@@ -846,22 +1015,50 @@ export const useFinanceStore = create<FinanceState>()(
               (resolvedLast4
                 ? state.cards.find((card) => card.last4 === resolvedLast4)
                 : undefined);
-          const resolvedAccountId = resolveDetectionAccountId({
-            accounts: state.accounts,
-            cards: state.cards,
-            explicitAccountId,
-            accountLast4: detection.accountLast4,
-            last4: resolvedLast4,
-            cardId: linkedCard?.id,
-            bank: detection.bank,
-          });
+          const resolvedAccountId =
+            explicitAccountId !== undefined
+              ? resolveDetectionAccountId({
+                  accounts: state.accounts,
+                  cards: state.cards,
+                  explicitAccountId,
+                })
+              : detection.accountCleared
+                ? undefined
+                : resolveDetectionAccountId({
+                    accounts: state.accounts,
+                    cards: state.cards,
+                    explicitAccountId: detection.accountId,
+                    accountLast4: detection.accountLast4,
+                    last4: resolvedLast4,
+                    cardId: linkedCard?.id,
+                    bank: detection.bank,
+                  });
+
+          const resolvedAccount = resolvedAccountId
+            ? state.accounts.find((account) => account.id === resolvedAccountId)
+            : undefined;
+          const normalizedAccountKind = resolvedAccount
+            ? normalizeAccountKind(resolvedAccount.kind)
+            : undefined;
+          const paymentMethod: Transaction['paymentMethod'] =
+            normalizedAccountKind === 'cash'
+              ? 'cash'
+              : normalizedAccountKind === 'credit_card' ||
+                  normalizedAccountKind === 'debit_card' ||
+                  (!detection.accountId && !detection.accountCleared && Boolean(linkedCard))
+                ? 'card'
+                : normalizedAccountKind === 'virtual'
+                  ? 'wallet'
+                  : 'transfer';
 
           const fromNotification = detection.channel === 'notification';
           const kind = detection.direction === 'in' ? 'income' : 'expense';
           const category =
-            matchMerchantRule(state.merchantRules, detection.merchant, kind)?.category ??
-            detection.categoryGuess ??
-            'Otros';
+            detection.categoryEdited && detection.categoryGuess
+              ? detection.categoryGuess
+              : matchMerchantRule(state.merchantRules, detection.merchant, kind)?.category ??
+                detection.categoryGuess ??
+                'Otros';
           const updatedAt = new Date().toISOString();
           const transaction: Transaction = {
             id: createId('tx'),
@@ -873,10 +1070,14 @@ export const useFinanceStore = create<FinanceState>()(
               ...(fromNotification ? [detection.bank ?? 'wallet', 'notification'] : ['sms']),
               ...(detection.accountLast4 ? ['transferencia'] : []),
             ],
-            paymentMethod: linkedCard ? 'card' : 'transfer',
-            cardId: linkedCard?.id,
+            paymentMethod,
+            cardId:
+              !detection.accountCleared &&
+              (!detection.accountId || linkedCard?.accountId === resolvedAccountId)
+                ? linkedCard?.id
+                : undefined,
             accountId: resolvedAccountId,
-            merchant: detection.merchant ?? 'Comercio detectado',
+            merchant: detection.merchant?.trim() || 'Comercio detectado',
             occurredAt: detection.occurredAt ?? new Date().toISOString(),
             recurring: false,
             source: fromNotification ? 'notification' : 'sms',
@@ -885,15 +1086,29 @@ export const useFinanceStore = create<FinanceState>()(
           };
 
           const nextTransactions = [transaction, ...state.transactions];
-          return {
-            transactions: nextTransactions,
-            merchantRules: learnMerchantRule(
-              state.merchantRules,
-              transaction.merchant,
+          let nextRules = learnMerchantRule(
+            state.merchantRules,
+            transaction.merchant,
+            transaction.category,
+            kind,
+            updatedAt,
+          );
+          if (
+            detection.originalMerchant &&
+            detection.originalMerchant.trim() !== transaction.merchant
+          ) {
+            nextRules = learnMerchantRule(
+              nextRules,
+              detection.originalMerchant,
               transaction.category,
               kind,
               updatedAt,
-            ),
+            );
+          }
+
+          return {
+            transactions: nextTransactions,
+            merchantRules: nextRules,
             accounts: applyAccountMovement(state.accounts, transaction, 'apply'),
             smsDetections: reconcileDetections(
               state.smsDetections.map((item) =>
@@ -925,6 +1140,88 @@ export const useFinanceStore = create<FinanceState>()(
             if (!partial.notificationPackages) next.notificationPackages = resolved.packages;
           }
           return { settings: next };
+        }),
+      restoreFromBackup: (backup, mode) =>
+        set((state) => {
+          if (mode === 'merge') {
+            const transactions = unionById(state.transactions, backup.transactions).sort(
+              (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
+            );
+            const accounts = unionById(state.accounts, backup.accounts);
+            const receivables = unionById(state.receivables, backup.receivables);
+            const holdings = unionById(state.holdings, backup.holdings);
+            const budgets = unionById(state.budgets, backup.budgets);
+            const goals = unionById(state.goals, backup.goals);
+            const cards = unionById(state.cards, backup.cards);
+            const transactionCategories = [
+              ...new Set([...state.transactionCategories, ...backup.transactionCategories]),
+            ].slice(0, 300);
+            const incomeCategories = [
+              ...new Set([...state.incomeCategories, ...backup.incomeCategories]),
+            ].slice(0, 300);
+            const categoryIcons = { ...backup.categoryIcons, ...state.categoryIcons };
+            const merchantRules = mergeMerchantRules(state.merchantRules, backup.merchantRules);
+            return {
+              onboardingDone: true,
+              transactions,
+              accounts,
+              receivables,
+              holdings,
+              budgets,
+              goals,
+              cards,
+              transactionCategories,
+              incomeCategories,
+              categoryIcons,
+              merchantRules,
+              smsDetections: reconcileDetections(state.smsDetections, transactions),
+            };
+          }
+
+          const transactions = [...backup.transactions].sort(
+            (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
+          );
+          const nextSettings: AppSettings = {
+            ...state.settings,
+            ...backup.settings,
+            // Proteger configuración local de seguridad del dispositivo
+            appLockEnabled: state.settings.appLockEnabled,
+            appLockBiometric: state.settings.appLockBiometric,
+          };
+          if (backup.settings.enabledBankSourceIds) {
+            const resolved = resolveBankSources(backup.settings.enabledBankSourceIds);
+            nextSettings.enabledBankSourceIds = resolved.enabledIds;
+            if (!backup.settings.bankSmsShortCodes) nextSettings.bankSmsShortCodes = resolved.shortCodes;
+            if (!backup.settings.notificationPackages) nextSettings.notificationPackages = resolved.packages;
+          }
+
+          return {
+            onboardingDone: backup.onboardingDone ?? true,
+            transactions,
+            transactionCategories:
+              backup.transactionCategories.length > 0
+                ? backup.transactionCategories
+                : state.transactionCategories,
+            incomeCategories:
+              backup.incomeCategories.length > 0
+                ? backup.incomeCategories
+                : state.incomeCategories,
+            categoryIcons:
+              Object.keys(backup.categoryIcons).length > 0
+                ? { ...state.categoryIcons, ...backup.categoryIcons }
+                : state.categoryIcons,
+            accounts: backup.accounts,
+            receivables: backup.receivables,
+            holdings: backup.holdings,
+            budgets: backup.budgets,
+            goals: backup.goals,
+            cards: backup.cards,
+            merchantRules:
+              backup.merchantRules.length > 0 ? backup.merchantRules : state.merchantRules,
+            transactionTombstones: [],
+            smsDetections: reconcileDetections(state.smsDetections, transactions),
+            settings: nextSettings,
+          };
         }),
       resetLocalDataForAccountSwitch: () =>
         set((state) => ({

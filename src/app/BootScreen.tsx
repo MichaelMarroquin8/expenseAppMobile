@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { darkTheme } from '../core/theme/tokens';
 
 /** Mismo fondo que el splash nativo en app.json y colors.xml. */
-export const SPLASH_BACKGROUND = '#011230';
+export const SPLASH_BACKGROUND = '#09090B';
 
 export function BootScreen() {
   const [slow, setSlow] = useState(false);
@@ -16,7 +16,7 @@ export function BootScreen() {
   return (
     <View style={styles.root}>
       <Image source={require('../../assets/splash-icon.png')} style={styles.logo} resizeMode="contain" />
-      <ActivityIndicator color={darkTheme.success} size="small" />
+      <ActivityIndicator color={darkTheme.primary} size="small" />
       <Text style={styles.title}>Preparando tus finanzas</Text>
       <Text style={styles.subtitle}>
         {slow

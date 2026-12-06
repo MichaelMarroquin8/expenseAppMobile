@@ -5,7 +5,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
-import { Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
+import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { inkSeries } from '../../core/theme/tokens';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatAmountInput, formatMoney, parseAmountInput } from '../../core/utils/format';
@@ -62,6 +62,9 @@ function CardEditor({ cardId, accountId, afterSave, scrollRef }: CardEditorProps
   const accounts = useFinanceStore((state) => state.accounts);
   const upsertCard = useFinanceStore((state) => state.upsertCard);
   const upsertAccount = useFinanceStore((state) => state.upsertAccount);
+  const deleteCard = useFinanceStore((state) => state.deleteCard);
+  const deleteAccount = useFinanceStore((state) => state.deleteAccount);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const editingCard = cardId ? cards.find((card) => card.id === cardId) : undefined;
   const linkedDebtAccount = useMemo(() => {
@@ -400,9 +403,51 @@ function CardEditor({ cardId, accountId, afterSave, scrollRef }: CardEditorProps
         )}
         {errors.bank ? <Text style={[styles.fieldError, { color: theme.danger }]}>{errors.bank}</Text> : null}
 
-        <Pressable style={[styles.saveButton, { backgroundColor: theme.primary }]} onPress={saveCard}>
-          <Text style={styles.saveButtonText}>{editing ? 'Guardar cambios' : 'Guardar tarjeta'}</Text>
+        <Pressable style={[styles.saveButton, { backgroundColor: theme.text }]} onPress={saveCard}>
+          <Text style={[styles.saveButtonText, { color: theme.background }]}>
+            {editing ? 'Guardar cambios' : 'Guardar tarjeta'}
+          </Text>
         </Pressable>
+
+        {editing ? (
+          <Pressable
+            style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.7 }]}
+            onPress={() => setDeleteOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Eliminar tarjeta"
+          >
+            <Text style={[styles.deleteButtonText, { color: theme.danger }]}>Eliminar tarjeta</Text>
+          </Pressable>
+        ) : null}
+
+        <ConfirmModal
+          open={deleteOpen}
+          title="Eliminar tarjeta"
+          message={
+            cardType === 'credit'
+              ? `¿Eliminar “${editingCard?.alias ?? linkedDebtAccount?.name ?? 'esta tarjeta'}”? Se eliminará la tarjeta y su cuenta de crédito en Cuentas. El historial de movimientos se conserva.`
+              : `¿Eliminar “${editingCard?.alias ?? 'esta tarjeta'}”? Tu cuenta bancaria y sus movimientos se conservan.`
+          }
+          confirmLabel="Eliminar"
+          onCancel={() => setDeleteOpen(false)}
+          onConfirm={() => {
+            const removedAccountId = linkedDebtAccount?.id;
+            if (editingCard) {
+              deleteCard(editingCard.id);
+            }
+            if (removedAccountId) {
+              deleteAccount(removedAccountId);
+            }
+            setDeleteOpen(false);
+            const state = navigation.getState();
+            const prevRoute = state ? state.routes[state.index - 1] : undefined;
+            if (removedAccountId && (prevRoute?.name as string | undefined) === 'AccountDetail') {
+              navigation.pop(2);
+            } else {
+              navigation.goBack();
+            }
+          }}
+        />
       </PremiumCard>
   );
 }
@@ -531,7 +576,9 @@ const styles = StyleSheet.create({
   dayText: { fontWeight: '600' },
   dayInput: { flex: 0.8, marginBottom: 8 },
   saveButton: { borderRadius: 12, alignItems: 'center', paddingVertical: 12, marginTop: 4 },
-  saveButtonText: { color: '#fff', fontWeight: '700' },
+  saveButtonText: { fontWeight: '700' },
+  deleteButton: { alignItems: 'center', paddingTop: 14, paddingBottom: 4 },
+  deleteButtonText: { fontWeight: '700', fontSize: 14 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   alias: { fontSize: 18, fontWeight: '800' },
   type: { fontSize: 12, fontWeight: '700' },

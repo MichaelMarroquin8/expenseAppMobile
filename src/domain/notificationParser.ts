@@ -1,6 +1,6 @@
 import { BANK_SOURCE_PRESETS } from './bankSources';
 import { SmsDetection } from './models';
-import { extractCardLast4, guessCategory } from './smsParser';
+import { extractCardLast4, guessCategory, HARD_REJECT_PATTERNS } from './smsParser';
 
 const STATUS_TITLE =
   /^(enviaste|env[ií]o|recibiste|pagaste|compraste|compra|pago|transferencia|retiro|ahora puedes|tu plata|plata)\b/i;
@@ -102,6 +102,15 @@ const appMerchant = (title: string, sender: string, raw: string): string => {
   if (INCOMING.test(raw)) return tidy(`Recibo ${sender}`);
   if (title && !STATUS_TITLE.test(title)) return tidy(title);
   return sender;
+};
+
+/** Filtra notificaciones de OTP, rechazos, recordatorios o promociones bancarias. */
+export const isTransactionalNotification = (input: NotificationRawInput): boolean => {
+  const raw = [input.title?.trim() ?? '', input.text?.trim() ?? ''].filter(Boolean).join(' — ');
+  if (!raw) return false;
+  if (HARD_REJECT_PATTERNS.some((pattern) => pattern.test(raw))) return false;
+  const amount = extractAmount(raw);
+  return typeof amount === 'number' && Number.isFinite(amount) && amount > 0;
 };
 
 /**

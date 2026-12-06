@@ -9,7 +9,7 @@ import {
   createBottomTabNavigator,
 } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DashboardScreen } from '../../features/dashboard/DashboardScreen';
@@ -28,11 +28,17 @@ import { ReceivableDebtScreen } from '../../features/accounts/ReceivableDebtScre
 import { InvestmentHoldingScreen } from '../../features/accounts/InvestmentHoldingScreen';
 import { CategoriesScreen } from '../../features/categories';
 import { MerchantRulesScreen } from '../../features/merchants/MerchantRulesScreen';
+import { RecurringScreen } from '../../features/recurring/RecurringScreen';
 import { CurrencySelectScreen } from '../../features/settings/CurrencySelectScreen';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { QuickAddTransactionModal } from '../../features/transactions/QuickAddTransactionModal';
 import { TransactionDetailScreen } from '../../features/transactions/TransactionDetailScreen';
-import type { RootStackParamList, TabParamList } from './types';
+import {
+  type WidgetDeepLinkAction,
+  useWidgetDeepLinkConsumer,
+} from '../../features/widget/widgetDeepLink';
+import { useFinanceStore } from '../../store/useFinanceStore';
+import { type RootStackParamList, type TabParamList, useAppNavigation } from './types';
 
 export type { RootStackParamList, TabParamList } from './types';
 
@@ -40,19 +46,20 @@ const Tab = createBottomTabNavigator<TabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 const TAB_ICONS: Record<
-  keyof TabParamList,
+  Exclude<keyof TabParamList, 'QuickAdd'>,
   { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }
 > = {
-  Dashboard: { active: 'grid', inactive: 'grid-outline' },
+  Dashboard: { active: 'home', inactive: 'home-outline' },
   Transactions: { active: 'swap-horizontal', inactive: 'swap-horizontal-outline' },
-  Insights: { active: 'pie-chart', inactive: 'pie-chart-outline' },
-  Sms: { active: 'chatbubble-ellipses', inactive: 'chatbubble-ellipses-outline' },
-  Settings: { active: 'settings', inactive: 'settings-outline' },
+  Sms: { active: 'mail-unread', inactive: 'mail-outline' },
+  Settings: { active: 'ellipsis-horizontal', inactive: 'ellipsis-horizontal' },
 };
 
+const EmptyPlaceholder = () => null;
+
 /**
- * Componente estable fuera de screenOptions.
- * Omite `ref` (LegacyRef incompatible con Pressable en React 19) para cumplir TS estricto.
+ * Botón estable para pestañas. Omite `ref` (LegacyRef incompatible con Pressable en React 19)
+ * y añade respuesta táctil sutil.
  */
 function TabBarButton({
   ref: _ref,
@@ -67,7 +74,7 @@ function TabBarButton({
     <Pressable
       {...rest}
       android_ripple={null}
-      style={style}
+      style={({ pressed }) => [style, pressed && styles.tabPressed]}
       onPress={(event) => {
         if (Platform.OS === 'web' && event != null && 'preventDefault' in event) {
           const webEvent = event as unknown as {
@@ -93,7 +100,33 @@ function TabBarButton({
 function Tabs() {
   const { theme } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useAppNavigation();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  const hasPendingInbox = useFinanceStore((state) =>
+    state.smsDetections.some(
+      (det) => det.status === 'pending' && !det.duplicate && typeof det.amount === 'number' && det.amount > 0,
+    ),
+  );
+
+  const handleWidgetAction = useCallback(
+    (action: WidgetDeepLinkAction) => {
+      if (action === 'quick-add') {
+        setQuickAddOpen(true);
+        return;
+      }
+      if (action === 'inbox') {
+        navigation.navigate('Sms');
+        return;
+      }
+      if (action === 'dashboard') {
+        navigation.navigate('Dashboard');
+      }
+    },
+    [navigation],
+  );
+
+  useWidgetDeepLinkConsumer(handleWidgetAction);
 
   return (
     <View style={styles.tabsContainer}>
@@ -101,31 +134,39 @@ function Tabs() {
         screenOptions={({ route }) => ({
           headerShown: false,
           safeAreaInsets: { top: 0, bottom: 0 },
-          tabBarActiveTintColor: theme.primary,
+          tabBarActiveTintColor: theme.text,
           tabBarInactiveTintColor: theme.textMuted,
           tabBarButton: TabBarButton,
+          tabBarLabelStyle: styles.tabLabel,
           tabBarStyle: {
             backgroundColor: theme.surface,
+            borderTopWidth: 1,
             borderTopColor: theme.border,
-            height: 58 + insets.bottom,
-            paddingBottom: insets.bottom,
+            height: 60 + insets.bottom,
+            paddingBottom: insets.bottom + 4,
             paddingTop: 6,
-            margin: 0,
+            paddingHorizontal: 4,
+            position: 'absolute',
             left: 0,
             right: 0,
             bottom: 0,
-            borderTopLeftRadius: 18,
-            borderTopRightRadius: 18,
-            borderBottomLeftRadius: 0,
-            borderBottomRightRadius: 0,
-            position: 'absolute',
             elevation: 0,
           },
-          tabBarIcon: ({ color, focused, size }) => {
+          tabBarIcon: ({ color, focused }) => {
+            if (route.name === 'QuickAdd') {
+              return (
+                <View style={[styles.centerAddBtn, { backgroundColor: theme.text }]}>
+                  <Ionicons name="add" size={24} color={theme.background} />
+                </View>
+              );
+            }
             const icons = TAB_ICONS[route.name];
             return (
-              <View style={[styles.tabIconSlot, focused && { backgroundColor: theme.border }]}>
-                <Ionicons name={focused ? icons.active : icons.inactive} size={size} color={color} />
+              <View style={styles.iconWrap}>
+                <Ionicons name={focused ? icons.active : icons.inactive} size={21} color={color} />
+                {route.name === 'Sms' && hasPendingInbox ? (
+                  <View style={[styles.unreadDot, { backgroundColor: theme.primary, borderColor: theme.surface }]} />
+                ) : null}
               </View>
             );
           },
@@ -133,26 +174,24 @@ function Tabs() {
       >
         <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Inicio' }} />
         <Tab.Screen name="Transactions" component={TransactionsScreen} options={{ title: 'Movs' }} />
-        <Tab.Screen name="Insights" component={InsightsScreen} options={{ title: 'Gráficos' }} />
+        <Tab.Screen
+          name="QuickAdd"
+          component={EmptyPlaceholder}
+          options={{
+            title: '',
+            tabBarLabel: () => null,
+            tabBarAccessibilityLabel: 'Agregar movimiento',
+          }}
+          listeners={{
+            tabPress: (event) => {
+              event.preventDefault();
+              setQuickAddOpen(true);
+            },
+          }}
+        />
         <Tab.Screen name="Sms" component={SmsInboxScreen} options={{ title: 'Inbox' }} />
         <Tab.Screen name="Settings" component={SettingsScreen} options={{ title: 'Más' }} />
       </Tab.Navigator>
-
-      <Pressable
-        style={[
-          styles.quickAddButton,
-          {
-            bottom: Math.max(insets.bottom + 46, 56),
-            backgroundColor: theme.primary,
-            borderColor: theme.surface,
-          },
-        ]}
-        onPress={() => setQuickAddOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel="Agregar movimiento"
-      >
-        <Ionicons name="add" size={30} color="#fff" />
-      </Pressable>
 
       <QuickAddTransactionModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
     </View>
@@ -179,17 +218,20 @@ export function MainNavigator() {
 
   const stackScreenOptions = useMemo(
     () => ({
-      headerStyle: { backgroundColor: theme.surface },
+      headerStyle: { backgroundColor: theme.background },
+      headerShadowVisible: false,
       headerTintColor: theme.text,
+      headerTitleStyle: { fontWeight: '700' as const, fontSize: 16 },
       contentStyle: { backgroundColor: theme.background },
     }),
-    [theme.background, theme.surface, theme.text],
+    [theme.background, theme.text],
   );
 
   return (
     <NavigationContainer theme={navigationTheme}>
       <Stack.Navigator screenOptions={stackScreenOptions}>
         <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+        <Stack.Screen name="Insights" component={InsightsScreen} options={{ title: 'Gráficos' }} />
         <Stack.Screen name="Goals" component={GoalsScreen} options={{ title: 'Metas' }} />
         <Stack.Screen name="Cards" component={CardsScreen} options={{ title: 'Tarjetas' }} />
         <Stack.Screen
@@ -229,6 +271,7 @@ export function MainNavigator() {
         <Stack.Screen name="Categories" component={CategoriesScreen} options={{ title: 'Categorías' }} />
         <Stack.Screen name="MerchantRules" component={MerchantRulesScreen} options={{ title: 'Comercios' }} />
         <Stack.Screen name="Budgets" component={BudgetsScreen} options={{ title: 'Presupuestos' }} />
+        <Stack.Screen name="Recurring" component={RecurringScreen} options={{ title: 'Recurrentes y fijos' }} />
         <Stack.Screen
           name="CurrencySelect"
           component={CurrencySelectScreen}
@@ -256,27 +299,34 @@ const styles = StyleSheet.create({
   tabsContainer: {
     flex: 1,
   },
-  tabIconSlot: {
-    width: 56,
-    height: 32,
-    borderRadius: 16,
+  tabPressed: {
+    opacity: 0.65,
+  },
+  tabLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  iconWrap: {
+    position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  quickAddButton: {
+  unreadDot: {
     position: 'absolute',
-    right: 22,
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+    top: -1,
+    right: -3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  centerAddBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 4,
-    zIndex: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 8,
+    marginTop: 2,
   },
 });

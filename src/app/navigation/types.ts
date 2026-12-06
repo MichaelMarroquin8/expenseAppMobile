@@ -6,13 +6,14 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 export type TabParamList = {
   Dashboard: undefined;
   Transactions: undefined;
-  Insights: undefined;
+  QuickAdd: undefined;
   Sms: undefined;
   Settings: undefined;
 };
 
 export type RootStackParamList = {
   Tabs: undefined;
+  Insights: undefined;
   Goals: undefined;
   Cards: undefined;
   CardForm: { cardId?: string; accountId?: string } | undefined;
@@ -25,6 +26,7 @@ export type RootStackParamList = {
   Categories: undefined;
   MerchantRules: undefined;
   Budgets: undefined;
+  Recurring: undefined;
   CurrencySelect: undefined;
   TransactionDetail: { transactionId: string };
   CategoryPeriod: {

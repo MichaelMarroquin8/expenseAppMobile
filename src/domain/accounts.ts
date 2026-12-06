@@ -129,25 +129,20 @@ export const accountSupportsMovement = (kind: AccountKind, role: AccountMovement
   }
 };
 
-/** Valor contable a mostrar (inversión = qty × precio si hay datos). */
+/** Valor contable a mostrar. En inversiones respeta el saldo manual de la cuenta (fallback a legado si balance es 0). */
 export const getAccountDisplayValue = (account: FinanceAccount): number => {
-  if (isInvestmentKind(account.kind)) {
+  if (isInvestmentKind(account.kind) && account.balance === 0) {
     const qty = account.quantity;
     const price = account.lastPrice;
-    if (typeof qty === 'number' && qty >= 0 && typeof price === 'number' && price >= 0) {
+    if (typeof qty === 'number' && qty > 0 && typeof price === 'number' && price > 0) {
       return qty * price;
     }
   }
   return account.balance;
 };
 
-/** Moneda efectiva del valor mostrado (precio de mercado o currency de la cuenta). */
-export const getAccountDisplayCurrency = (account: FinanceAccount): string => {
-  if (isInvestmentKind(account.kind) && account.priceCurrency) {
-    return account.priceCurrency;
-  }
-  return account.currency;
-};
+/** Moneda efectiva del valor mostrado. */
+export const getAccountDisplayCurrency = (account: FinanceAccount): string => account.currency;
 
 export const getAccountKindLabel = (kind: AccountKind): string =>
   ACCOUNT_KIND_LABELS[normalizeAccountKind(kind)] ?? ACCOUNT_KIND_LABELS.default;

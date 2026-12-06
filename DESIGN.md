@@ -1,42 +1,49 @@
 ---
 name: ExpenseApp
-description: Escritorio de saldo para el libro de finanzas personales.
+description: Escritorio financiero sobrio de precisión Mercury / Copilot Money para finanzas personales.
 colors:
-  statement-blue: "#2563EB"
-  statement-blue-wash: "#2563EB20"
-  statement-paper: "#F5F7FB"
-  statement-ink: "#0F172A"
-  statement-muted: "#64748B"
-  statement-line: "#E2E8F0"
-  surface-white: "#FFFFFF"
-  card-wash: "#F8FAFC"
-  confirmed-green: "#10B981"
-  pending-amber: "#F59E0B"
-  rejected-red: "#EF4444"
-  night-statement: "#020617"
-  night-surface: "#0B1220"
-  night-card: "#111827"
-  night-text: "#E2E8F0"
-  night-muted: "#94A3B8"
-  night-line: "#1E293B"
-  signal-clear: "#60A5FA"
-  confirmed-green-night: "#34D399"
-  pending-amber-night: "#FBBF24"
-  rejected-red-night: "#F87171"
-  scrim: "rgba(2, 6, 23, 0.72)"
+  mercury-cobalt: "#2B5CE6"
+  mercury-cobalt-wash: "#2B5CE618"
+  mercury-paper: "#F6F6F4"
+  mercury-surface: "#FFFFFF"
+  mercury-ink: "#111114"
+  mercury-muted: "#6B6B76"
+  mercury-hairline: "rgba(17, 17, 20, 0.08)"
+  confirmed-green: "#0E9F6E"
+  pending-amber: "#C27803"
+  rejected-red: "#DC4C4C"
+  night-obsidian: "#09090B"
+  night-surface: "#111114"
+  night-card: "#16161A"
+  night-text: "#F4F4F5"
+  night-muted: "#8E8E98"
+  night-hairline: "rgba(255, 255, 255, 0.08)"
+  signal-cobalt-night: "#5E8BFF"
+  confirmed-green-night: "#30C48D"
+  pending-amber-night: "#E5A93B"
+  rejected-red-night: "#F06A6A"
+  scrim: "rgba(9, 9, 11, 0.72)"
 typography:
-  display:
+  hero-balance:
     fontFamily: "Roboto, sans-serif"
-    fontSize: "34px"
-    fontWeight: 800
+    fontSize: "40px"
+    fontWeight: 700
+    letterSpacing: "-1.2px"
+    fontVariant: "tabular-nums"
+  page-title:
+    fontFamily: "Roboto, sans-serif"
+    fontSize: "26px"
+    fontWeight: 700
+    letterSpacing: "-0.6px"
   headline:
     fontFamily: "Roboto, sans-serif"
-    fontSize: "18px"
+    fontSize: "17px"
     fontWeight: 700
+    letterSpacing: "-0.2px"
   title:
     fontFamily: "Roboto, sans-serif"
-    fontSize: "16px"
-    fontWeight: 700
+    fontSize: "15px"
+    fontWeight: 600
   body:
     fontFamily: "Roboto, sans-serif"
     fontSize: "14px"
@@ -46,243 +53,158 @@ typography:
     fontFamily: "Roboto, sans-serif"
     fontSize: "12px"
     fontWeight: 600
+  kicker:
+    fontFamily: "Roboto, sans-serif"
+    fontSize: "11px"
+    fontWeight: 700
+    letterSpacing: "0.7px"
+    textTransform: "uppercase"
 rounded:
   control: "12px"
-  slot: "16px"
-  tab: "18px"
-  container: "20px"
-  fab: "31px"
+  card: "16px"
+  dialog: "18px"
   pill: "999px"
 spacing:
   tight: "8px"
   stack: "12px"
   page: "16px"
+  section: "22px"
   dialog: "20px"
-  gutter: "24px"
 components:
-  button-primary:
-    backgroundColor: "{colors.statement-blue}"
-    textColor: "{colors.surface-white}"
+  button-primary-mono:
+    backgroundColor: "{colors.mercury-ink}"
+    textColor: "{colors.mercury-paper}"
     rounded: "{rounded.control}"
     padding: "12px 16px"
-  button-primary-night:
-    backgroundColor: "{colors.signal-clear}"
-    textColor: "{colors.surface-white}"
+  button-primary-mono-night:
+    backgroundColor: "{colors.night-text}"
+    textColor: "{colors.night-obsidian}"
     rounded: "{rounded.control}"
     padding: "12px 16px"
   button-outline:
     backgroundColor: "transparent"
-    textColor: "{colors.statement-ink}"
+    textColor: "{colors.mercury-ink}"
     rounded: "{rounded.control}"
     padding: "12px 16px"
   input:
     backgroundColor: "transparent"
-    textColor: "{colors.statement-ink}"
+    textColor: "{colors.mercury-ink}"
     rounded: "{rounded.control}"
     padding: "10px 12px"
   chip:
     backgroundColor: "transparent"
-    textColor: "{colors.statement-ink}"
+    textColor: "{colors.mercury-ink}"
     rounded: "{rounded.pill}"
     padding: "8px 12px"
   chip-selected:
-    backgroundColor: "{colors.statement-blue-wash}"
-    textColor: "{colors.statement-blue}"
+    backgroundColor: "{colors.mercury-ink}"
+    textColor: "{colors.mercury-paper}"
     rounded: "{rounded.pill}"
     padding: "8px 12px"
   card:
-    backgroundColor: "{colors.surface-white}"
-    textColor: "{colors.statement-ink}"
-    rounded: "{rounded.container}"
+    backgroundColor: "{colors.mercury-surface}"
+    textColor: "{colors.mercury-ink}"
+    rounded: "{rounded.card}"
     padding: "16px"
   card-night:
     backgroundColor: "{colors.night-card}"
     textColor: "{colors.night-text}"
-    rounded: "{rounded.container}"
+    rounded: "{rounded.card}"
     padding: "16px"
   nav:
-    backgroundColor: "{colors.surface-white}"
-    textColor: "{colors.statement-muted}"
-    rounded: "{rounded.tab}"
+    backgroundColor: "{colors.mercury-surface}"
+    textColor: "{colors.mercury-muted}"
+    activeTextColor: "{colors.mercury-ink}"
     height: "58px"
-  nav-active:
-    backgroundColor: "{colors.statement-line}"
-    textColor: "{colors.statement-blue}"
-    rounded: "{rounded.slot}"
-    height: "32px"
-    width: "56px"
-  fab:
-    backgroundColor: "{colors.statement-blue}"
-    textColor: "{colors.surface-white}"
-    rounded: "{rounded.fab}"
-    size: "62px"
-    width: "62px"
-    height: "62px"
+  nav-quick-add:
+    backgroundColor: "{colors.mercury-ink}"
+    textColor: "{colors.mercury-paper}"
+    rounded: "{rounded.pill}"
+    size: "42px"
 ---
 
-# Design System: ExpenseApp
+# Design System: ExpenseApp (Mercury System)
 
 ## Overview
 
-**Creative North Star: "El escritorio de saldo"**
+**Creative North Star: "Precisión financiera silenciosa"**
 
-El escritorio de saldo es una mesa de trabajo para mirar el mes: saldo, cuentas, presupuestos y el movimiento, en una sola columna de teléfono. La voz es de herramienta sobria. El radio amplio de las tarjetas y el lavado de blanco a gris claro son el gesto táctil. No hay oro, no hay un oscuro de lujo y no hay adorno «premium».
+ExpenseApp adopta una estética editorial inspirada en **Mercury** y **Copilot Money**: superficies mates, bordes hairline translúcidos, tipografía tabular de alto contraste y jerarquía limpia sin ruido cromático. El dinero y su ritmo mensual son el protagonista; la interfaz se aparta para dejar leer el saldo sin esfuerzo.
 
-La densidad es de extracto, no de campaña. El número grande es el saldo. Los títulos de sección quedan un escalón abajo. Tinta azul marca la acción, la pestaña activa y el filtro elegido. Verde confirmado, Ámbar pendiente y Rojo rechazado nombran estados del dinero. El resto de la pantalla es papel, tinta y línea.
-
-De noche es el mismo escritorio: Noche de extracto, Tarjeta de noche, Texto de noche y Señal clara. Cambia el valor, no la geometría ni el nombre de los estados. La barra y el botón de agregar flotan sobre el contenido. Las tarjetas en reposo no flotan.
+De día usa papel arquitectónico cálido (`#F6F6F4`) y tinta casi negra (`#111114`). De noche usa grafito obsidiana puro (`#09090B`) sin tinte azulado ni neón. Las acciones primarias recurrentes (confirmar, guardar, registrar `+`) usan contraste monocromo (tinta sobre papel / papel sobre tinta), reservando el cobalto (`#2B5CE6` / `#5E8BFF`) para acentos de estado interactivo y foco, y verde/ámbar/rojo estrictamente para el estado del dinero.
 
 **Key Characteristics:**
 
-- Una columna de teléfono, con padding de página 16.
-- Tarjeta de radio 20, filete de 1 px y, en claro, lavado de #FFFFFF a #F8FAFC.
-- Controles de radio 12. La píldora queda en chips y barras de progreso.
-- Sombra estructural solo en lo levantado. Hoy la lleva el botón de agregar.
-- La noche repite la geometría con tokens propios.
+- Una sola columna de teléfono con padding de página `16px`.
+- Patrimonio neto hero directamente sobre el lienzo (sin tarjeta contenedora) en Inicio y Cuentas.
+- Tarjetas mates planas de radio `16px` con borde hairline translúcido (`rgba(..., 0.08)`), sin degradados ni sombras en reposo.
+- Cifras financieras siempre en `tabular-nums` (`tabularNums` en `tokens.ts`).
+- Barra inferior plana de ancho completo con botón central `+` monocromo integrado (sin FAB lateral flotante).
+- Sin barras laterales de color (`borderLeftWidth > 1`), sin semáforos de múltiples colores por tarjeta y sin tarjetas anidadas.
 
 ## Colors
 
-La paleta es un extracto: un azul de tinta, papel frío, y tres colores que solo nombran el estado del dinero. El esquema de noche usa los mismos oficios con otros valores.
+### Primary & Accent
 
-### Primary
-
-- **Tinta azul** (`statement-blue`): la acción principal, el botón de agregar, la pestaña activa y el chip elegido. En claro es el único acento de marca.
-- **Lavado de tinta** (`statement-blue-wash`): el fondo del chip elegido. Es Tinta azul con alfa, no un segundo azul.
-- **Señal clara** (`signal-clear`): el mismo oficio de noche. Botones llenos, pestaña activa y chip elegido cuando el esquema es oscuro.
+- **Cobalto Mercury** (`mercury-cobalt` `#2B5CE6` de día, `signal-cobalt-night` `#5E8BFF` de noche): foco de campos, enlaces discretos, indicadores de foco y progreso principal.
+- **Acción monocroma** (`mercury-ink` / `night-text` como fondo con texto invertido): botones principales de confirmación, filtro activo en listas y botón central `+` de la barra inferior.
 
 ### Neutral
 
-- **Fondo de extracto** (`statement-paper`): el lienzo de la pantalla en claro, detrás de las tarjetas.
-- **Superficie** (`surface-white`): barra, diálogos y el anillo del botón de agregar en claro.
-- **Lavado de tarjeta** (`card-wash`): el extremo del degradado de la tarjeta clara. Sale de Superficie y llega aquí.
-- **Texto de extracto** (`statement-ink`): cifras, títulos y cuerpo en claro.
-- **Texto secundario** (`statement-muted`): subtítulos, metadatos, placeholders y pestañas en reposo.
-- **Línea de extracto** (`statement-line`): filetes de tarjeta, campo y chip, y el fondo de la pestaña activa.
-- **Noche de extracto** (`night-statement`): el lienzo de noche.
-- **Superficie de noche** (`night-surface`): barra y cabeceras de noche, y el anillo del botón de agregar cuando el esquema es oscuro.
-- **Tarjeta de noche** (`night-card`): la tarjeta oscura. Va plana, sin el lavado de la tarjeta clara.
-- **Texto de noche** (`night-text`): cifras y títulos sobre Tarjeta de noche.
-- **Texto secundario de noche** (`night-muted`): metadatos en el esquema oscuro.
-- **Línea de noche** (`night-line`): filetes cuando el esquema es oscuro.
-- **Velo** (`scrim`): el fondo del diálogo de confirmación.
+- **Papel cálido** (`mercury-paper` `#F6F6F4`): lienzo de pantalla en claro.
+- **Superficie blanca** (`mercury-surface` `#FFFFFF`): tarjetas, barra inferior y modales en claro.
+- **Tinta** (`mercury-ink` `#111114`): cifras, títulos y acciones principales en claro.
+- **Texto secundario** (`mercury-muted` `#6B6B76`): subtítulos, fechas, categorías y pestañas inactivas.
+- **Filete claro** (`mercury-hairline` `rgba(17, 17, 20, 0.08)`): bordes de tarjeta, campos y divisores internos.
+- **Grafito obsidiana** (`night-obsidian` `#09090B`): lienzo nocturno y fondo del splash nativo.
+- **Superficie nocturna** (`night-surface` `#111114`): barra inferior y cabeceras en oscuro.
+- **Tarjeta nocturna** (`night-card` `#16161A`): tarjetas mates en oscuro.
+- **Texto nocturno** (`night-text` `#F4F4F5`) y **secundario nocturno** (`night-muted` `#8E8E98`).
+- **Filete nocturno** (`night-hairline` `rgba(255, 255, 255, 0.08)`).
 
 ### Status
 
-- **Verde confirmado** (`confirmed-green` de día, `confirmed-green-night` de noche): ingreso, ahorro y estado a salvo.
-- **Ámbar pendiente** (`pending-amber` de día, `pending-amber-night` de noche): aviso y presupuesto en guardia.
-- **Rojo rechazado** (`rejected-red` de día, `rejected-red-night` de noche): gasto que rebasa, error y la confirmación destructiva.
-
-**The One Ink Rule.** Tinta azul, y de noche Señal clara, es el único acento de marca. Marca la acción principal, la pestaña activa y el chip elegido. No pinta fondos de pantalla ni títulos.
-
-**The Statement Status Rule.** Verde confirmado, Ámbar pendiente y Rojo rechazado nombran un estado del dinero. No decoran cabeceras ni espacios vacíos.
+- **Verde confirmado** (`#0E9F6E` día / `#30C48D` noche): ingresos, ahorro y saldo positivo.
+- **Ámbar pendiente** (`#C27803` día / `#E5A93B` noche): alertas de presupuesto y recordatorios próximos.
+- **Rojo rechazado** (`#DC4C4C` día / `#F06A6A` noche): gastos excedidos, deudas vencidas y acciones destructivas.
 
 ## Typography
 
-**Display Font:** Roboto (la cara de sistema en Android; la app no carga una familia de marca)
-**Body Font:** Roboto (sans-serif de sistema)
-**Label/Mono Font:** la misma Roboto. No hay mono de marca.
-
-**Character:** Cifras pesadas sobre una cara neutra. El saldo se lee primero. Las etiquetas se quedan cortas y en seminegrita, sin una segunda personalidad.
+**Font Family:** Sans-serif del sistema (`Roboto` en Android) con `fontVariant: ['tabular-nums']` obligatorio en toda cifra monetaria o contador numérico.
 
 ### Hierarchy
 
-- **Display** (800, 34px): la cifra de saldo en el escritorio. En pantallas más justas la misma función baja a 30px o 28px, siempre en peso 800.
-- **Headline** (700, 18px): el título de sección al entrar a una pantalla, y el título del diálogo.
-- **Title** (700, 16px): el título dentro de una tarjeta o de un bloque de formulario.
-- **Body** (400, 14px, line-height 20px): mensajes y notas. La nota secundaria recurrente es 13px con line-height 18px.
-- **Label** (600, 12px): la etiqueta sobre un campo, el metadato y el texto de un chip. Un kicker en mayúsculas, cuando aparece, suma un tracking de 0.4.
+- **Hero Balance** (`40px`, peso `700`, tracking `-1.2`, `tabular-nums`): patrimonio neto en Inicio y Cuentas, colocado directamente sobre el lienzo.
+- **Page Title** (`26px`, peso `700`, tracking `-0.6`): encabezado editorial de pantalla (`SectionTitle`).
+- **Headline** (`17px`, peso `700`, tracking `-0.2`): encabezados de tarjetas y modales.
+- **Title** (`15px`, peso `600`): nombres de cuentas, comercios y filas de ajustes.
+- **Body** (`14px`, peso `400`, line-height `20px`): descripciones y notas.
+- **Label / Meta** (`12px`, peso `600` o `500`): subtítulos de movimiento, fecha y etiquetas de formulario.
+- **Kicker** (`11px`, peso `700`, mayúsculas, tracking `0.7`): etiquetas de sección agrupada (`MÓDULOS`, `CUENTA Y NUBE`, `SEGURIDAD`, encabezados de día en Movimientos).
 
-**The Balance Rule.** El tipo más grande es una cifra de dinero (34, peso 800). El título de sección se queda en 18, peso 700, y no compite con el saldo.
+## Layout & Navigation
 
-## Layout
+- Columna única con padding horizontal `16px`.
+- Secciones agrupadas con kicker en mayúsculas fuera de la tarjeta y filas internas separadas por `StyleSheet.hairlineWidth`.
+- Barra de navegación inferior plana a ras (`elevation: 0`), borde superior `hairlineWidth`, cinco posiciones equilibradas: **Inicio**, **Movs**, botón central **`+`** (abre el modal de registro rápido), **Inbox** (con punto discreto si hay detecciones pendientes) y **Más**.
+- Colchón inferior moderado (`insets.bottom + 84`) ya que no existe FAB flotante que tape contenido.
 
-Una columna de teléfono, en vertical. El padding de página es 16. Las tarjetas se apilan con 12 de separación. Dentro de la tarjeta el padding es 16. Los chips se separan 8.
+## Elevation, Depth & Shapes
 
-La pantalla respeta el inset superior. La barra de pestañas es absoluta, altura 58 más el inset inferior, y el contenido deja un colchón inferior grande (en torno a 170, o el inset más 170) para que la última fila no quede bajo la barra ni bajo el botón de agregar. Ese botón se ancla a la derecha, a 22 del borde, y su base es el inset inferior más 46, con un mínimo de 56.
-
-No hay rejilla de varias columnas ni puntos de quiebre. Las filas de filtros que no caben se desplazan en horizontal.
-
-**The Phone Column Rule.** La pantalla es una columna con padding 16. El contenido deja aire abajo para la barra y el botón de agregar. No se abre un segundo rail en el teléfono.
-
-## Elevation & Depth
-
-El sistema es híbrido. En reposo, la profundidad es un filete de 1 px y, en claro, el lavado de la tarjeta. La sombra es estructural: pertenece a lo que está levantado y puede repetirse en otras superficies elevadas. Hoy solo el botón de agregar la usa. La barra de pestañas va a ras (elevation 0).
-
-El diálogo no proyecta sombra. Se separa con el velo y con su propio filete.
-
-### Shadow Vocabulary
-
-- **Sombra de acción** (`0 4px 10px rgba(0, 0, 0, 0.22)`, elevation 8): el botón de agregar, y cualquier superficie que de verdad esté levantada.
-
-**The Border At Rest Rule.** Una superficie en reposo se separa con una línea de 1 px. El lavado de la tarjeta clara es tono, no elevación.
-
-**The Structural Shadow Rule.** La sombra (desplazamiento 4, radio 10, opacidad 0.22, elevation 8) es estructural y puede repetirse en otras superficies levantadas. No se aplica a una tarjeta en reposo. Hoy la lleva el botón de agregar.
-
-## Shapes
-
-Dos radios hacen el escritorio. El contenedor (tarjeta y diálogo) es amplio, 20. El control (botón, campo, fila seleccionable) es 12. La píldora, radio 999, es el chip y la barra de progreso (8 de alto en el escritorio, 10 en presupuestos y metas). La barra de pestañas redondea solo las esquinas superiores (18). El botón de agregar es un círculo de 62 con un anillo de 4 px del color de la superficie, para recortarse de la barra.
-
-**The Two Radii Rule.** Controles (botón, campo, botón de diálogo) usan radio 12. Contenedores (tarjeta, diálogo) usan radio 20. La píldora (999) es para chips y barras de progreso.
-
-## Components
-
-Los controles se sienten suaves por el radio y por la tarjeta, y secos en todo lo demás: sin rebote, sin degradado en el botón, sin un segundo adorno.
-
-### Buttons
-
-- **Shape:** esquinas de control (12).
-- **Primary:** fondo Tinta azul, texto blanco, peso 700, tamaño 15, padding vertical 12. De noche el fondo pasa a Señal clara y el texto sigue blanco. Si la acción está ocupada, la opacidad baja a 0.7.
-- **Hover / Focus:** muchos controles anulan el ripple. No hay un color de hover distinto. El foco visible sigue el filete de Tinta azul, el mismo gesto del chip elegido.
-- **Outline:** filete de 1 px en Línea de extracto, texto Texto de extracto, el mismo radio y el mismo padding. Es la cancelación del diálogo.
-- **Texto:** una acción suelta en peso 700, tamaño 14, sin fondo. El tono de aviso usa Ámbar pendiente.
-
-### Chips
-
-- **Style:** píldora, filete de 1 px, padding 8 por 12, texto en Label (12, peso 600). En reposo el fondo es transparente y el texto es Texto de extracto.
-- **State:** elegido, el filete y el texto pasan a Tinta azul (Señal clara de noche) y el fondo es Lavado de tinta.
-
-### Cards / Containers
-
-- **Corner Style:** contenedor (20).
-- **Background:** en claro, lavado diagonal de Superficie a Lavado de tarjeta. De noche, Tarjeta de noche plana.
-- **Shadow Strategy:** ninguna en reposo. Ver Elevation & Depth.
-- **Border:** 1 px, Línea de extracto o Línea de noche.
-- **Internal Padding:** 16. Una tarjeta de lista puede ir a ras y dejar el padding en cada fila (16 horizontal, 14 vertical), con un filete entre filas.
-
-### Inputs / Fields
-
-- **Style:** filete de 1 px, sin relleno propio, radio de control, padding 10 por 12. La etiqueta va arriba, en Label, color Texto secundario, a 6 del campo.
-- **Focus:** el filete pasa a Tinta azul. El placeholder es Texto secundario.
-- **Error / Disabled:** el error es un texto de 12, peso 600, en Rojo rechazado, bajo el campo. No hay un estilo de campo deshabilitado distinto del ocupado (opacidad 0.7).
-
-### Navigation
-
-Cinco destinos en la barra inferior: Inicio, Movs, Gráficos, Inbox, Más. Superficie blanca, filete superior en Línea de extracto, esquinas superiores a 18, elevation 0. El icono activo se sienta en una cápsula de 56 por 32, radio 16, fondo Línea de extracto, y el icono en Tinta azul. El resto va en Texto secundario. La cápsula y el icono cambian con Señal clara y Línea de noche en el esquema oscuro. Encima de la barra, a la derecha, vive el botón de agregar.
-
-### Agregar
-
-El botón de agregar es la única superficie levantada. Círculo de 62, fondo Tinta azul (Señal clara de noche), icono de suma en blanco a 30, anillo de 4 px en el color de la superficie, y la Sombra de acción. Abre el registro rápido. Es la acción primaria de la barra, una sola.
-
-### Dialog
-
-El diálogo de confirmación entra en fade. Velo a pantalla completa, tarjeta de superficie con radio 20, padding 20 y filete de 1 px. El icono va en un pozo de 44, circular, con el acento al 13 % de opacidad. Título en Headline peso 800. Mensaje en Body, color secundario. Dos botones en fila, separados 10: outline para cancelar y lleno para confirmar. El tono destructivo usa Rojo rechazado; el tono de acción usa Tinta azul.
-
-**The Soft Card Rule.** El gesto táctil es la tarjeta: radio 20 y, en claro, el lavado de blanco a #F8FAFC. El botón no lleva ese lavado ni un rebote.
+- En reposo no se usan sombras: la separación ocurre por contraste tonal (`#F6F6F4` → `#FFFFFF` en claro; `#09090B` → `#16161A` en oscuro) y bordes hairline translúcidos.
+- Radios estrictos: `16px` para tarjetas (`PremiumCard`), `12px` para controles (botones, campos, íconos en pozo), `18px` para modales de confirmación, `999px` para píldoras, barras de progreso y botón `+`.
+- Los modales se separan mediante velo (`scrim`) y borde hairline.
 
 ## Do's and Don'ts
 
 ### Do:
-
-- **Do** usar Tinta azul solo en la acción principal, la pestaña activa y el chip elegido. De noche, ese oficio es Señal clara.
-- **Do** dejar las tarjetas en reposo con radio 20, padding 16 y filete de 1 px. En claro, el lavado va de #FFFFFF a #F8FAFC. De noche, la tarjeta es plana.
-- **Do** reservar el tipo de 34 / 800 para una cifra de dinero y el de 18 / 700 para el título de sección.
-- **Do** tratar la noche como el mismo escritorio, con Noche de extracto, Tarjeta de noche, Texto de noche y Señal clara.
-- **Do** repetir la Sombra de acción solo en una superficie que de verdad esté levantada.
+- **Do** aplicar `tabularNums` a cada monto, porcentaje o total.
+- **Do** dejar los totales principales (Patrimonio) libres sobre el lienzo y agrupar listas secundarias en tarjetas mates con divisores hairline.
+- **Do** usar contraste monocromo en los botones primarios y en el botón central `+`.
+- **Do** mantener los colores de estado (verde/ámbar/rojo) solo donde comuniquen estado financiero real.
 
 ### Don't:
-
-- **Don't** añadir oro, un oscuro de lujo ni adorno «premium».
-- **Don't** poner degradado en botones. El lavado pertenece a la tarjeta clara.
-- **Don't** sombrear una tarjeta en reposo.
-- **Don't** cargar una serifa de marca ni un segundo acento.
-- **Don't** usar la píldora en botones o tarjetas.
+- **Don't** usar degradados en tarjetas o botones.
+- **Don't** añadir bordes laterales gruesos de color (`borderLeftWidth > 1`).
+- **Don't** teñir tarjetas completas con fondos de color por cuenta o categoría (usar únicamente un badge de ícono compacto).
+- **Don't** anidar tarjetas dentro de tarjetas ni crear múltiples badges de colores competidores en una misma fila.

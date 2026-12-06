@@ -6,6 +6,13 @@ import { useAppTheme } from '../../core/theme/ThemeProvider';
 
 const PIN_LENGTH = 4;
 
+const KEYPAD_ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['bio', '0', 'del'],
+] as const;
+
 interface LockScreenProps {
   title: string;
   subtitle: string;
@@ -56,13 +63,15 @@ export function LockScreen({
         styles.screen,
         {
           backgroundColor: theme.background,
-          paddingTop: insets.top + 24,
-          paddingBottom: insets.bottom + 16,
+          paddingTop: insets.top + 36,
+          paddingBottom: Math.max(insets.bottom + 28, 36),
         },
       ]}
     >
       <View style={styles.heading}>
-        <Ionicons name="lock-closed" size={28} color={theme.primary} />
+        <View style={[styles.lockBadge, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Ionicons name="lock-closed" size={26} color={theme.primary} />
+        </View>
         <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>{subtitle}</Text>
         <View style={styles.dots}>
@@ -79,75 +88,200 @@ export function LockScreen({
             />
           ))}
         </View>
-        {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
+        <View style={styles.errorSlot}>
+          {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
+        </View>
       </View>
 
-      <View style={[styles.pad, disabled && styles.padDisabled]}>
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'bio', '0', 'del'].map((key) => {
-          if (key === 'bio') {
-            if (!biometric || !onBiometricPress) return <View key={key} style={styles.key} />;
-            return (
-              <Pressable
-                key={key}
-                style={styles.key}
-                disabled={disabled}
-                onPress={onBiometricPress}
-                accessibilityRole="button"
-                accessibilityLabel="Desbloquear con biometría"
-              >
-                <Ionicons name="finger-print" size={26} color={theme.primary} />
-              </Pressable>
-            );
-          }
-          if (key === 'del') {
-            return (
-              <Pressable
-                key={key}
-                style={styles.key}
-                disabled={disabled}
-                onPress={() => setPin((current) => current.slice(0, -1))}
-                accessibilityRole="button"
-                accessibilityLabel="Borrar dígito"
-              >
-                <Ionicons name="backspace-outline" size={24} color={theme.text} />
-              </Pressable>
-            );
-          }
-          return (
-            <Pressable
-              key={key}
-              style={styles.key}
-              disabled={disabled}
-              onPress={() => append(key)}
-              accessibilityRole="button"
-              accessibilityLabel={`Dígito ${key}`}
-            >
-              <Text style={[styles.keyText, { color: theme.text }]}>{key}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <View style={styles.bottomZone}>
+        <View style={[styles.pad, disabled && styles.padDisabled]}>
+          {KEYPAD_ROWS.map((row, rowIndex) => (
+            <View key={rowIndex} style={styles.padRow}>
+              {row.map((key) => {
+                if (key === 'bio') {
+                  if (!biometric || !onBiometricPress) {
+                    return <View key={key} style={styles.keySlot} />;
+                  }
+                  return (
+                    <View key={key} style={styles.keySlot}>
+                      <Pressable
+                        disabled={disabled}
+                        onPress={onBiometricPress}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Desbloquear con biometría"
+                        style={({ pressed }) => [
+                          styles.keyButton,
+                          styles.bioButton,
+                          {
+                            backgroundColor: pressed ? theme.border : theme.surface,
+                            borderColor: theme.border,
+                          },
+                          pressed && styles.keyPressed,
+                        ]}
+                      >
+                        <Ionicons name="finger-print" size={28} color={theme.primary} />
+                      </Pressable>
+                    </View>
+                  );
+                }
 
-      {onCancel ? (
-        <Pressable onPress={onCancel} style={styles.cancel}>
-          <Text style={{ color: theme.textMuted, fontWeight: '700' }}>Cancelar</Text>
-        </Pressable>
-      ) : null}
+                if (key === 'del') {
+                  return (
+                    <View key={key} style={styles.keySlot}>
+                      <Pressable
+                        disabled={disabled || pin.length === 0}
+                        onPress={() => setPin((current) => current.slice(0, -1))}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Borrar dígito"
+                        style={({ pressed }) => [
+                          styles.keyButton,
+                          pressed && { backgroundColor: theme.surface },
+                          pressed && styles.keyPressed,
+                          pin.length === 0 && styles.delInactive,
+                        ]}
+                      >
+                        <Ionicons name="backspace-outline" size={26} color={theme.text} />
+                      </Pressable>
+                    </View>
+                  );
+                }
+
+                return (
+                  <View key={key} style={styles.keySlot}>
+                    <Pressable
+                      disabled={disabled}
+                      onPress={() => append(key)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Dígito ${key}`}
+                      style={({ pressed }) => [
+                        styles.keyButton,
+                        {
+                          backgroundColor: pressed ? theme.border : theme.surface,
+                        },
+                        pressed && styles.keyPressed,
+                      ]}
+                    >
+                      <Text style={[styles.keyText, { color: theme.text }]}>{key}</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        {onCancel ? (
+          <Pressable onPress={onCancel} style={styles.cancel} hitSlop={8}>
+            <Text style={{ color: theme.textMuted, fontWeight: '700', fontSize: 15 }}>Cancelar</Text>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 24 },
-  heading: { alignItems: 'center', gap: 8, marginBottom: 28 },
-  title: { fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  subtitle: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
-  dots: { flexDirection: 'row', gap: 12, marginTop: 12 },
-  dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
-  error: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
-  pad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
-  padDisabled: { opacity: 0.45 },
-  key: { width: '30%', aspectRatio: 1.4, alignItems: 'center', justifyContent: 'center' },
-  keyText: { fontSize: 28, fontWeight: '600' },
-  cancel: { alignItems: 'center', paddingVertical: 12 },
+  screen: {
+    flex: 1,
+    paddingHorizontal: 24,
+    justifyContent: 'space-between',
+  },
+  heading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingBottom: 12,
+  },
+  lockBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  subtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    maxWidth: 280,
+  },
+  dots: {
+    flexDirection: 'row',
+    gap: 16,
+    marginTop: 14,
+  },
+  dot: {
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    borderWidth: 2,
+  },
+  errorSlot: {
+    minHeight: 22,
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  error: {
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  bottomZone: {
+    width: '100%',
+    maxWidth: 320,
+    alignSelf: 'center',
+    gap: 16,
+  },
+  pad: {
+    gap: 14,
+  },
+  padDisabled: {
+    opacity: 0.45,
+  },
+  padRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  keySlot: {
+    width: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  keyButton: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bioButton: {
+    borderWidth: 1,
+  },
+  keyPressed: {
+    transform: [{ scale: 0.94 }],
+  },
+  delInactive: {
+    opacity: 0.4,
+  },
+  keyText: {
+    fontSize: 28,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  cancel: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
 });

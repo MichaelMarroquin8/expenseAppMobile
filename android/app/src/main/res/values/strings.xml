@@ -6,6 +6,10 @@
   <string name="capture_prompt_action_reject">Rechazar</string>
   <string name="capture_prompt_fallback_title">Movimiento detectado</string>
   <string name="capture_prompt_public_text">Hay un movimiento por confirmar</string>
+  <string name="widget_name">Pulso del mes</string>
+  <string name="widget_description">Gastos del mes, ingresos, balance, pendientes del Inbox y botón rápido para registrar.</string>
+  <string name="widget_quick_add_desc">Agregar movimiento</string>
+  <string name="widget_toggle_privacy_desc">Ocultar o mostrar montos</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
   <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
 </resources>

@@ -138,7 +138,11 @@ export function CardDetailScreen() {
       <ConfirmModal
         open={deleteOpen}
         title="Eliminar tarjeta"
-        message={`¿Eliminar “${card.alias}”? La cuenta y sus movimientos se conservan.`}
+        message={
+          card.cardType === 'credit'
+            ? `¿Eliminar “${card.alias}”? Se eliminará la tarjeta y su cuenta de crédito en Cuentas. El historial de movimientos se conserva.`
+            : `¿Eliminar “${card.alias}”? Tu cuenta bancaria y sus movimientos se conservan.`
+        }
         confirmLabel="Eliminar"
         onCancel={() => setDeleteOpen(false)}
         onConfirm={() => {

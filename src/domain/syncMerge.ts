@@ -113,9 +113,45 @@ const withMovementDelta = (
   };
 };
 
+export type EntityTombstoneKind = 'acc' | 'card' | 'budget' | 'goal' | 'debt' | 'holding';
+
+export const entityTombstoneId = (kind: EntityTombstoneKind, id: string): string => `${kind}:${id}`;
+
+export const isDeletedByTombstone = (
+  tombstones: TransactionTombstone[],
+  kind: EntityTombstoneKind,
+  id: string,
+  updatedAt?: string,
+): boolean => {
+  const key = entityTombstoneId(kind, id);
+  const match = tombstones.find((item) => item.id === key);
+  if (!match) return false;
+  return timeOf(match.deletedAt) >= timeOf(updatedAt);
+};
+
+export const filterOutDeletedEntities = <T extends { id: string; updatedAt?: string }>(
+  items: T[],
+  kind: EntityTombstoneKind,
+  tombstones: TransactionTombstone[],
+): T[] => {
+  if (tombstones.length === 0) return items;
+  const byId = new Map<string, TransactionTombstone>();
+  const prefix = `${kind}:`;
+  for (const item of tombstones) {
+    if (item.id.startsWith(prefix)) byId.set(item.id, item);
+  }
+  if (byId.size === 0) return items;
+  return items.filter((entity) => {
+    const tomb = byId.get(`${prefix}${entity.id}`);
+    if (!tomb) return true;
+    return timeOf(tomb.deletedAt) < timeOf(entity.updatedAt);
+  });
+};
+
 /**
  * El saldo parte del teléfono que editó la cuenta más tarde y luego suma los movimientos que el otro tenía y este no.
  * Inversiones y cuentas por cobrar no se recalculan aquí: su saldo sale de acciones o de deudas.
+ * Respeta tombstones `acc:<id>` para que una cuenta borrada no resucite desde la nube.
  */
 export const mergeAccountBalances = (
   localAccounts: FinanceAccount[],
@@ -123,6 +159,7 @@ export const mergeAccountBalances = (
   localTransactions: Transaction[],
   remoteTransactions: Transaction[],
   mergedTransactions: Transaction[],
+  tombstones: TransactionTombstone[] = [],
 ): FinanceAccount[] => {
   const localById = new Map(localAccounts.map((account) => [account.id, account]));
   const remoteById = new Map(remoteAccounts.map((account) => [account.id, account]));
@@ -130,17 +167,30 @@ export const mergeAccountBalances = (
     ...localAccounts.map((account) => account.id),
     ...remoteAccounts.map((account) => account.id).filter((id) => !localById.has(id)),
   ];
-  return ids.map((id) => {
+  const merged: FinanceAccount[] = [];
+  for (const id of ids) {
     const local = localById.get(id);
     const remote = remoteById.get(id);
-    if (local && !remote) return withMovementDelta(local, local.balance, localTransactions, mergedTransactions);
-    if (remote && !local) return withMovementDelta(remote, remote.balance, remoteTransactions, mergedTransactions);
-    if (!local || !remote) return local ?? remote!;
+    const latestUpdatedAt =
+      timeOf(remote?.updatedAt) > timeOf(local?.updatedAt) ? remote?.updatedAt : local?.updatedAt;
+    if (isDeletedByTombstone(tombstones, 'acc', id, latestUpdatedAt)) {
+      continue;
+    }
+    if (local && !remote) {
+      merged.push(withMovementDelta(local, local.balance, localTransactions, mergedTransactions));
+      continue;
+    }
+    if (remote && !local) {
+      merged.push(withMovementDelta(remote, remote.balance, remoteTransactions, mergedTransactions));
+      continue;
+    }
+    if (!local || !remote) continue;
     const useRemote = timeOf(remote.updatedAt) > timeOf(local.updatedAt);
     const chosen = useRemote ? remote : local;
     const baseTransactions = useRemote ? remoteTransactions : localTransactions;
-    return withMovementDelta(chosen, chosen.balance, baseTransactions, mergedTransactions);
-  });
+    merged.push(withMovementDelta(chosen, chosen.balance, baseTransactions, mergedTransactions));
+  }
+  return merged;
 };
 
 export const reconcileSharedLedger = (input: {
@@ -172,8 +222,9 @@ export const reconcileSharedLedger = (input: {
           input.localTransactions,
           input.remoteTransactions,
           merged.transactions,
+          merged.tombstones,
         )
-      : input.localAccounts,
+      : filterOutDeletedEntities(input.localAccounts, 'acc', merged.tombstones),
     merchantRules: mergeMerchantRules(input.localRules, input.remoteRules),
   };
 };

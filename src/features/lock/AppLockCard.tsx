@@ -171,6 +171,8 @@ export function AppLockCard() {
             onValueChange={(value) => {
               void handleToggleLock(value);
             }}
+            trackColor={{ false: theme.border, true: theme.primary }}
+            thumbColor="#FFFFFF"
           />
         </View>
 
@@ -187,6 +189,8 @@ export function AppLockCard() {
                 onValueChange={(value) => {
                   void handleToggleBiometric(value);
                 }}
+                trackColor={{ false: theme.border, true: theme.primary }}
+                thumbColor="#FFFFFF"
               />
             </View>
           </>
@@ -201,9 +205,9 @@ export function AppLockCard() {
                 setError(null);
                 setStep('verify-change');
               }}
-              style={styles.change}
+              style={({ pressed }) => [styles.change, pressed && { opacity: 0.6 }]}
             >
-              <Text style={{ color: theme.primary, fontWeight: '700' }}>Cambiar PIN</Text>
+              <Text style={{ color: theme.primary, fontWeight: '600', fontSize: 14 }}>Cambiar PIN</Text>
             </Pressable>
           </>
         ) : null}
@@ -237,8 +241,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   text: { flex: 1 },
-  title: { fontWeight: '700', fontSize: 16 },
-  note: { marginTop: 4, fontSize: 13, lineHeight: 18 },
-  divider: { height: 1, marginHorizontal: 16 },
+  title: { fontWeight: '600', fontSize: 15 },
+  note: { marginTop: 2, fontSize: 12.5, lineHeight: 17 },
+  divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 16 },
   change: { paddingHorizontal: 16, paddingVertical: 14 },
 });

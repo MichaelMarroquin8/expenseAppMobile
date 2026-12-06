@@ -23,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
           add(BancolombiaSmsBridgePackage())
           add(NotificationBridgePackage())
           add(CapturePromptPackage())
+          add(WidgetBridgePackage())
         },
       useDevSupport = BuildConfig.DEBUG,
     )

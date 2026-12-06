@@ -4,7 +4,7 @@ import { SmsDetection, Transaction } from './models';
 const CATEGORY_RULES: Array<{ category: string; patterns: RegExp[] }> = [
   { category: 'Comida', patterns: [/uber ?eats/i, /rappi/i, /restaurante/i, /caf[eé]/i] },
   { category: 'Transporte', patterns: [/uber/i, /didi/i, /gasolina/i, /peaje/i] },
-  { category: 'Supermercado', patterns: [/walmart/i, /costco/i, /super/i, /market/i] },
+  { category: 'Supermercado', patterns: [/walmart/i, /costco/i, /super/i, /market/i, /\bd1\b/i, /ol[ií]mpica/i, /[eé]xito/i, /ara\b/i] },
   { category: 'Entretenimiento', patterns: [/netflix/i, /spotify/i, /cine/i, /steam/i] },
 ];
 
@@ -15,6 +15,38 @@ const TRUSTED_SHORT_CODE_SET = new Set(
   DEFAULT_BANK_SMS_SHORT_CODES.map((c) => c.replace(/[^\w]/g, '').toUpperCase()),
 );
 const BANCOLOMBIA_EMAIL_PATTERN = /@an\.notificacionesbancolombia\.com/i;
+
+/**
+ * Mensajes que nunca representan un movimiento real ejecutado (OTP, alertas de seguridad,
+ * compras rechazadas, recordatorios de factura, promociones o soporte).
+ */
+export const HARD_REJECT_PATTERNS: RegExp[] = [
+  /\bclave\s+din[aá]mica\b/i,
+  /\bc[oó]digo\s+de\s+(?:seguridad|verificaci[oó]n|acceso|autorizaci[oó]n|confirmaci[oó]n)\b/i,
+  /\btu\s+c[oó]digo(?:\s+\w+)?\s+es\b/i,
+  /\bno\s+compartas\s+(?:este|tu)\s+c[oó]digo\b/i,
+  /\botp\b/i,
+  /\b(?:rechazad[oa]|se\s+rechaz[oó]|declinad[oa]|denegad[oa]|fallid[oa]|no\s+fue\s+aprobad[oa])\b/i,
+  /\b(?:fondos|saldo|cupo)\s+insuficientes?\b/i,
+  /\bno\s+pudo\s+ser\s+(?:procesad[oa]|realizad[oa]|aprobad[oa])\b/i,
+  /\bintento\s+de\s+(?:compra|pago|retiro|acceso|ingreso)\b/i,
+  /\b(?:preaprobad[oa]|cr[eé]dito\s+aprobado|oferta\s+especial|promoci[oó]n|descuento\s+del)\b/i,
+  /\b(?:recuerda\s+pagar|pr[oó]ximo\s+pago|fecha\s+l[ií]mite\s+de\s+pago|pago\s+m[ií]nimo|extracto\s+disponible|tu\s+factura\s+(?:ya\s+)?est[aá]\s+disponible)\b/i,
+  /\b(?:inici(?:o|aste)\s+de?\s*sesi[oó]n|cambio\s+de\s+clave|recupera\s+tu\s+clave|activa\s+tu\s+tarjeta|tarjeta\s+bloqueada|bloqueo\s+(?:preventivo|temporal|definitivo)|inscripci[oó]n\s+de\s+cuenta|matr[ií]cula\s+de)\b/i,
+];
+
+const MOVEMENT_VERB_PATTERN =
+  /\b(compra(?:ste)?|pagaste|pago(?:\s+(?:exitoso|aprobado|realizado|de|por|en|a))?|retir(?:o|aste)|transfer(?:encia|iste)|enviaste|env[ií]o(?:\s+de\s+plata)?|recibiste|te\s+enviaron|te\s+lleg[oó]|consignaci[oó]n|consignaron|abono\s+recibido|d[eé]bito\s+autom[aá]tico|carg[oó]|charged|purchase|spent|paid)\b/i;
+
+const INCOMING_SMS_PATTERN =
+  /\b(recibiste|te\s+lleg[oó]|te\s+enviaron|abono\s+recibido|consignaron|consignaci[oó]n\s+recibida)\b/i;
+
+const OUTGOING_SMS_PATTERN =
+  /\b(compra(?:ste)?|pagaste|retir(?:o|aste)|transferiste|enviaste|env[ií]o\s+de\s+plata|d[eé]bito\s+autom[aá]tico)\b/i;
+
+/** Frases de soporte/plantilla bancaria que jamás son el nombre de un comercio real. */
+const NON_MERCHANT_PATTERN =
+  /\b(sucursal\s+telef[oó]nica|nuestro\s+chat|nuestra\s+(?:app|sucursal|p[aá]gina|web|l[ií]nea)|tu\s+(?:cuenta|tarjeta|correo|celular|app|clave)|banca\s+virtual|canales\s+digitales|l[ií]nea\s+de\s+atenci[oó]n|servicio\s+al\s+cliente|comun[ií]cate|si\s+no\s+reconoces|dudas|inquietudes)\b/i;
 
 const resolveBankLabel = (sender?: string, senderCode?: string, rawMessage?: string): string | undefined => {
   if (BANCOLOMBIA_EMAIL_PATTERN.test(sender ?? '') || ['85540', '85784'].includes(senderCode ?? '')) {
@@ -61,7 +93,6 @@ const isTrustedSender = (sender?: string): boolean => {
  */
 export const extractCardLast4 = (rawMessage: string): string | undefined => {
   if (!rawMessage) return undefined;
-  // Cualquier signo que no sea letra, dígito ni separador de fecha o de monto.
   const symbol = '[^\\s\\dA-Za-zÁÉÍÓÚÜáéíóúüÑñ/\\-.,:+()$€£]';
   const masked = rawMessage.match(
     new RegExp(`(?:^|[^A-Za-zÁÉÍÓÚÜáéíóúüÑñ\\d])(?:x{1,8}|${symbol}{1,8})\\s*(\\d{4})(?!\\d)`, 'i'),
@@ -98,7 +129,40 @@ const parseAmountValue = (rawValue?: string): number | undefined => {
   }
 
   const parsed = Number(normalized);
-  return Number.isNaN(parsed) ? undefined : parsed;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+/**
+ * Extrae el monto únicamente si está anclado a un símbolo/código de moneda o a un verbo
+ * de movimiento financiero. Evita capturar fechas (12/01), horas (15:22), códigos OTP o teléfonos.
+ */
+const extractStrictSmsAmount = (rawMessage: string): number | undefined => {
+  const scrubbed = rawMessage
+    // Elimina fechas y horas antes de buscar montos para que 12/01 o 15:22 jamás cuenten.
+    .replace(/\b\d{4}[-/]\d{2}[-/]\d{2}\b/g, ' ')
+    .replace(/\b\d{2}[-/]\d{2}[-/]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+    .replace(/(?:\*{1,4}|x{2,4}|•{2,4})\s*\d{4}\b/gi, ' ');
+
+  // 1. Símbolo o código de moneda explícito antes del número ($45.000, COP 45.000, USD 12.50)
+  const currencyPrefix = scrubbed.match(
+    /(?:\$|cop|usd|mxn|eur|€|£)\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d/:])/i,
+  );
+  if (currencyPrefix?.[1]) return parseAmountValue(currencyPrefix[1]);
+
+  // 2. Número seguido explícitamente de código de moneda (45.000 COP, 12.50 USD)
+  const currencySuffix = scrubbed.match(
+    /(?<![\d/:])(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*(?:cop|usd|mxn|eur|pesos)\b/i,
+  );
+  if (currencySuffix?.[1]) return parseAmountValue(currencySuffix[1]);
+
+  // 3. Verbo de movimiento seguido de monto formateado (miles o centavos) sin símbolo
+  const verbAmount = scrubbed.match(
+    /(?:pagaste|compraste|retiraste|transferiste|enviaste|recibiste|(?:compra|pago|retiro|transferencia|abono)\s+por|(?:valor|monto)(?:\s+de)?)\s+(?:de\s+)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+[.,]\d{2})(?![\d/:])/i,
+  );
+  if (verbAmount?.[1]) return parseAmountValue(verbAmount[1]);
+
+  return undefined;
 };
 
 const parseDateTime = (raw?: string): string | undefined => {
@@ -138,6 +202,53 @@ const extractRelevantText = (input: SmsRawInput): string => {
   return movementSentence?.[1] ?? flattened;
 };
 
+/**
+ * Determina si un SMS o correo corresponde realmente a un movimiento financiero ejecutado
+ * (verbo de movimiento + monto monetario estricto + sin señales de OTP/rechazo/promo/soporte).
+ */
+export const isTransactionalSms = (rawMessage: string): boolean => {
+  const text = rawMessage.trim();
+  if (!text) return false;
+  if (HARD_REJECT_PATTERNS.some((pattern) => pattern.test(text))) return false;
+  if (!MOVEMENT_VERB_PATTERN.test(text)) return false;
+  const amount = extractStrictSmsAmount(text);
+  return typeof amount === 'number' && Number.isFinite(amount) && amount > 0;
+};
+
+const sanitizeMerchantCandidate = (candidate?: string): string | undefined => {
+  if (!candidate) return undefined;
+  const cleaned = candidate.replace(/\s+/g, ' ').replace(/[.,:;\s]+$/g, '').trim();
+  if (cleaned.length < 2) return undefined;
+  if (NON_MERCHANT_PATTERN.test(cleaned)) return undefined;
+  if (/^\d+$/.test(cleaned)) return undefined;
+  return cleaned.slice(0, 50);
+};
+
+const extractSmsMerchant = (rawMessage: string): string => {
+  const candidates = [
+    rawMessage.match(/pagaste\s+(?:\$|cop|usd|mxn|eur)?\s*[\d.,]+\s+a\s+(.+?)\s+desde/i)?.[1],
+    rawMessage.match(
+      /(?:compra(?:ste)?|pagaste|pago|retir(?:o|aste))(?:(?!\.\s)[^?!]){0,70}?\s+(?:en|a)\s+([a-z0-9áéíóúüñ .&*'-]{2,45}?)(?=\s+(?:desde|con|el|de\s+tu|por|tarjeta|t\.?\s*cr|t\.?\s*d|dudas|si\s+no)\b|[.,;]|$)/i,
+    )?.[1],
+    rawMessage.match(
+      /(?:recibiste|te\s+enviaron|consignaron)(?:(?!\.\s)[^?!]){0,70}?\s+de\s+([a-z0-9áéíóúüñ .&*'-]{2,45}?)(?=\s+(?:en\s+tu|a\s+tu|el|el\s+d[ií]a|dudas)\b|[.,;]|$)/i,
+    )?.[1],
+    rawMessage.match(
+      /(?:comercio|establecimiento)\s*:?\s*([a-z0-9áéíóúüñ .&*'-]{2,45}?)(?=\s+(?:desde|con|el|por|tarjeta)\b|[.,;]|$)/i,
+    )?.[1],
+  ];
+
+  for (const candidate of candidates) {
+    const valid = sanitizeMerchantCandidate(candidate);
+    if (valid) return valid;
+  }
+
+  if (/\bretir(?:o|aste)\b/i.test(rawMessage)) return 'Retiro';
+  if (/\btransfer(?:encia|iste)|enviaste\b/i.test(rawMessage)) return 'Transferencia';
+  if (INCOMING_SMS_PATTERN.test(rawMessage)) return 'Ingreso recibido';
+  return 'Comercio detectado';
+};
+
 const parseAccountOutgoing = (
   rawMessage: string,
 ): { amount?: number; accountLast4: string; merchant: string; occurredAt?: string } | null => {
@@ -172,14 +283,6 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
   const channel = input.channel ?? 'sms';
   const rawMessage = extractRelevantText({ ...input, sender, channel });
   const senderCode = getSenderCode(sender);
-  const amountMatch = rawMessage.match(
-    /(?:\$|cop|mxn|usd)?\s?(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?)/i,
-  );
-  const merchantMatch =
-    rawMessage.match(/pagaste\s+\$[\d.,]+\s+a\s+(.+?)\s+desde/i) ??
-    rawMessage.match(
-      /(?:en|a|comercio|establecimiento)\s+([a-z0-9áéíóúñ .&*'-]{3,45}?)(?=\s+(?:desde|con|el|de|por)\b|[.,]|$)/i,
-    );
   const last4 = extractCardLast4(rawMessage);
   const dateMatch = rawMessage.match(
     /(\d{4}[-/]\d{2}[-/]\d{2}(?:\s(?:a\s+las\s+)?\d{2}:\d{2}(?::\d{2})?)?|\d{2}[-/]\d{2}[-/]\d{4}(?:\s(?:a\s+las\s+)?\d{2}:\d{2}(?::\d{2})?)?)/i,
@@ -197,6 +300,7 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
       id: input.id?.trim() || hashMessage(`${channel}::${sender ?? 'unknown'}::${rawMessage}`),
       sender,
       channel,
+      direction: 'out',
       trustedSource: isTrustedSender(sender),
       rawMessage,
       bank: bankMatch,
@@ -208,7 +312,10 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
     };
   }
 
-  const normalizedAmount = parseAmountValue(amountMatch?.[1]);
+  const normalizedAmount = extractStrictSmsAmount(rawMessage);
+  const merchant = extractSmsMerchant(rawMessage);
+  const direction: 'in' | 'out' =
+    INCOMING_SMS_PATTERN.test(rawMessage) && !OUTGOING_SMS_PATTERN.test(rawMessage) ? 'in' : 'out';
   const occurredAt =
     parseDateTime(dateMatch?.[1]) ??
     (typeof input.receivedAt === 'number' && input.receivedAt > 0
@@ -219,14 +326,15 @@ export const parseSms = (input: SmsRawInput): Omit<SmsDetection, 'status' | 'dup
     id: input.id?.trim() || hashMessage(`${channel}::${sender ?? 'unknown'}::${rawMessage}`),
     sender,
     channel,
+    direction,
     trustedSource: isTrustedSender(sender),
     rawMessage,
     bank: bankMatch,
     amount: normalizedAmount,
-    merchant: merchantMatch?.[1]?.trim() ?? 'Comercio detectado',
+    merchant,
     occurredAt,
     last4,
-    categoryGuess: guessCategory(rawMessage),
+    categoryGuess: guessCategory(`${merchant} ${rawMessage}`),
   };
 };
 
@@ -315,8 +423,8 @@ export const capDetections = (
 };
 
 /**
- * Deja visible un solo pendiente por monto+minuto.
- * Si ese gasto ya está guardado, o ya se descartó, el resto queda marcado como duplicado y no se pide de nuevo.
+ * Deja visible un solo pendiente por monto+minuto y descarta automáticamente
+ * falsos positivos no transaccionales que hubieran quedado pendientes en versiones previas.
  */
 export const reconcileDetections = (
   detections: SmsDetection[],
@@ -330,13 +438,25 @@ export const reconcileDetections = (
   }
 
   const seenPending = new Set<string>();
-  return detections.map((item) => {
-    if (item.status !== 'pending') return { ...item, duplicate: false };
+  return detections
+    .filter((item) => {
+      if (item.status !== 'pending') return true;
+      if (item.channel === 'sms' && !isTransactionalSms(item.rawMessage)) return false;
+      if (
+        item.channel === 'notification' &&
+        HARD_REJECT_PATTERNS.some((pattern) => pattern.test(item.rawMessage))
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) => {
+      if (item.status !== 'pending') return { ...item, duplicate: false };
 
-    const key = instantKey(item.amount, item.occurredAt);
-    const saved = matchesSavedMovement(item, transactions);
-    const repeated = Boolean(key && (blocked.has(key) || seenPending.has(key)));
-    if (key) seenPending.add(key);
-    return { ...item, duplicate: saved || repeated };
-  });
+      const key = instantKey(item.amount, item.occurredAt);
+      const saved = matchesSavedMovement(item, transactions);
+      const repeated = Boolean(key && (blocked.has(key) || seenPending.has(key)));
+      if (key) seenPending.add(key);
+      return { ...item, duplicate: saved || repeated };
+    });
 };

@@ -32,7 +32,7 @@ import {
 import { sanitizeMerchantRule } from '../../domain/merchantRules';
 import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
-import { reconcileSharedLedger, sanitizeTombstone } from '../../domain/syncMerge';
+import { filterOutDeletedEntities, reconcileSharedLedger, sanitizeTombstone } from '../../domain/syncMerge';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
 export type CloudSyncStatus = 'unknown' | 'checking' | 'synced' | 'out-of-sync' | 'error';
@@ -255,22 +255,30 @@ const buildMergedState = (
   const mergedIncomeCategories = mergeStringLists(cloud?.incomeCategories, current.incomeCategories);
   const portfolio = absorbLegacyPositions(
     ledger.accounts,
-    mergeById(
-      Array.isArray(cloud?.holdings)
-        ? cloud.holdings
-            .map((item) => sanitizeInvestmentHolding(item))
-            .filter((item): item is InvestmentHolding => item != null)
-        : [],
-      current.holdings ?? [],
+    filterOutDeletedEntities(
+      mergeById(
+        Array.isArray(cloud?.holdings)
+          ? cloud.holdings
+              .map((item) => sanitizeInvestmentHolding(item))
+              .filter((item): item is InvestmentHolding => item != null)
+          : [],
+        current.holdings ?? [],
+      ),
+      'holding',
+      ledger.transactionTombstones,
     ),
   );
-  const receivables = mergeById(
-    Array.isArray(cloud?.receivables)
-      ? cloud.receivables
-          .map((item) => sanitizeReceivableDebt(item))
-          .filter((item): item is ReceivableDebt => item != null)
-      : [],
-    current.receivables ?? [],
+  const receivables = filterOutDeletedEntities(
+    mergeById(
+      Array.isArray(cloud?.receivables)
+        ? cloud.receivables
+            .map((item) => sanitizeReceivableDebt(item))
+            .filter((item): item is ReceivableDebt => item != null)
+        : [],
+      current.receivables ?? [],
+    ),
+    'debt',
+    ledger.transactionTombstones,
   );
 
   return {
@@ -288,9 +296,21 @@ const buildMergedState = (
     accounts: portfolio.accounts,
     holdings: portfolio.holdings,
     receivables,
-    budgets: mergeById(cloud?.budgets, current.budgets),
-    goals: mergeById(cloud?.goals, current.goals),
-    cards: mergeById(cloud?.cards, current.cards),
+    budgets: filterOutDeletedEntities(
+      mergeById(cloud?.budgets, current.budgets),
+      'budget',
+      ledger.transactionTombstones,
+    ),
+    goals: filterOutDeletedEntities(
+      mergeById(cloud?.goals, current.goals),
+      'goal',
+      ledger.transactionTombstones,
+    ),
+    cards: filterOutDeletedEntities(
+      mergeById(cloud?.cards, current.cards),
+      'card',
+      ledger.transactionTombstones,
+    ),
     smsDetections: capDetections(
       reconcileDetections(mergeById(cloud?.smsDetections, current.smsDetections), ledger.transactions),
     ),

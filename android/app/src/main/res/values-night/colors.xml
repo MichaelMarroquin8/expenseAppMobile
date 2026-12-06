@@ -1,1 +1,15 @@
-<resources/>
+<resources>
+  <!-- ExpenseApp Widget (Dark · Mercury Graphite) -->
+  <color name="widget_bg">#111114</color>
+  <color name="widget_surface">#18181D</color>
+  <color name="widget_border">#26262E</color>
+  <color name="widget_text">#F4F4F5</color>
+  <color name="widget_text_muted">#8E8E98</color>
+  <color name="widget_primary">#5E8BFF</color>
+  <color name="widget_success">#30C48D</color>
+  <color name="widget_danger">#F06A6A</color>
+  <color name="widget_add_bg">#F4F4F5</color>
+  <color name="widget_add_icon">#09090B</color>
+  <color name="widget_badge_bg">#18181D</color>
+  <color name="widget_badge_text">#F4F4F5</color>
+</resources>

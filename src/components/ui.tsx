@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import React, { forwardRef, useState } from 'react';
-import { Modal, Pressable, StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  StyleProp,
+  StyleSheet,
+  Text,
+  TextInput,
+  TextInputProps,
+  View,
+  ViewStyle,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../core/theme/ThemeProvider';
 
@@ -14,6 +23,10 @@ export function Screen({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * Contenedor de superficie Mercury: plano mate, radio 16 y filete hairline.
+ * Sin degradados decorativos ni sombras en reposo.
+ */
 export function PremiumCard({
   children,
   style,
@@ -21,24 +34,11 @@ export function PremiumCard({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { activeMode, theme } = useAppTheme();
-  if (activeMode === 'dark') {
-    return (
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }, style]}>
-        {children}
-      </View>
-    );
-  }
-
+  const { theme } = useAppTheme();
   return (
-    <LinearGradient
-      colors={['#FFFFFF', '#F8FAFC']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={[styles.card, { borderColor: theme.border }, style]}
-    >
+    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }, style]}>
       {children}
-    </LinearGradient>
+    </View>
   );
 }
 
@@ -52,6 +52,7 @@ export const Field = forwardRef<TextInput, TextInputProps>(function Field(
     <TextInput
       ref={ref}
       placeholderTextColor={placeholderTextColor ?? theme.textMuted}
+      selectionColor={theme.primary}
       {...rest}
       onFocus={(event) => {
         setFocused(true);
@@ -111,8 +112,8 @@ export function ConfirmModal({
           style={[styles.confirmCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
           onPress={() => undefined}
         >
-          <View style={[styles.confirmIcon, { backgroundColor: `${accent}22` }]}>
-            <Ionicons name={icon} size={22} color={accent} />
+          <View style={[styles.confirmIcon, { backgroundColor: `${accent}1A` }]}>
+            <Ionicons name={icon} size={20} color={accent} />
           </View>
           <Text style={[styles.confirmTitle, { color: theme.text }]}>{title}</Text>
           <Text style={[styles.confirmMessage, { color: theme.textMuted }]}>{message}</Text>
@@ -123,10 +124,11 @@ export function ConfirmModal({
               onPress={onCancel}
               onFocus={() => setCancelFocused(true)}
               onBlur={() => setCancelFocused(false)}
-              style={[
+              style={({ pressed }) => [
                 styles.confirmButton,
                 styles.confirmCancel,
                 { borderColor: cancelFocused ? theme.primary : theme.border },
+                pressed && styles.pressed,
               ]}
             >
               <Text style={[styles.confirmButtonText, { color: theme.text }]}>{cancelLabel}</Text>
@@ -137,9 +139,10 @@ export function ConfirmModal({
               onPress={onConfirm}
               onFocus={() => setConfirmFocused(true)}
               onBlur={() => setConfirmFocused(false)}
-              style={[
+              style={({ pressed }) => [
                 styles.confirmButton,
-                { backgroundColor: accent, borderWidth: 2, borderColor: confirmFocused ? theme.surface : accent },
+                { backgroundColor: accent, borderWidth: 1, borderColor: confirmFocused ? theme.text : accent },
+                pressed && styles.pressed,
               ]}
             >
               <Text style={[styles.confirmButtonText, styles.confirmConfirmText]}>{confirmLabel}</Text>
@@ -156,44 +159,48 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   card: {
-    borderRadius: 20,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 16,
     marginBottom: 12,
   },
   sectionHeader: {
-    marginBottom: 12,
+    marginBottom: 18,
+    marginTop: 4,
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 26,
     fontWeight: '700',
+    letterSpacing: -0.6,
   },
   sectionSubtitle: {
     fontSize: 13,
-    marginTop: 2,
+    marginTop: 4,
+    lineHeight: 18,
   },
   confirmBackdrop: {
     flex: 1,
     justifyContent: 'center',
     padding: 24,
-    backgroundColor: 'rgba(2, 6, 23, 0.72)',
+    backgroundColor: 'rgba(9, 9, 11, 0.76)',
   },
   confirmCard: {
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 18,
     padding: 20,
   },
   confirmIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
   },
   confirmTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   confirmMessage: {
     marginTop: 6,
@@ -203,7 +210,7 @@ const styles = StyleSheet.create({
   confirmActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 18,
+    marginTop: 20,
   },
   confirmButton: {
     flex: 1,
@@ -216,10 +223,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   confirmButtonText: {
-    fontWeight: '700',
-    fontSize: 15,
+    fontWeight: '600',
+    fontSize: 14,
   },
   confirmConfirmText: {
-    color: '#fff',
+    color: '#FFFFFF',
+  },
+  pressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.98 }],
   },
 });
