@@ -239,6 +239,14 @@ const sanitizeTransactionEntry = (raw: unknown): Transaction | null => {
       .filter((item): item is string => typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item))
       .slice(0, 200);
   }
+  if (
+    typeof raw.installmentCount === 'number' &&
+    Number.isInteger(raw.installmentCount) &&
+    raw.installmentCount >= 2 &&
+    raw.installmentCount <= 60
+  ) {
+    tx.installmentCount = raw.installmentCount;
+  }
   if (safeStr(raw.updatedAt, 40)) tx.updatedAt = safeStr(raw.updatedAt, 40);
   return tx;
 };

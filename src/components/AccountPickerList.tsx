@@ -75,6 +75,8 @@ interface AccountPickerListProps {
   holdings?: InvestmentHolding[];
   selectedId?: string;
   allowNone?: boolean;
+  noneLabel?: string;
+  noneSubtitle?: string;
   emptyMessage?: string;
   onSelect: (accountId: string | undefined) => void;
 }
@@ -85,6 +87,8 @@ export function AccountPickerList({
   holdings = [],
   selectedId,
   allowNone = false,
+  noneLabel = 'Sin cuenta',
+  noneSubtitle = 'Opcional · no afecta saldos',
   emptyMessage = 'Sin cuentas disponibles.',
   onSelect,
 }: AccountPickerListProps) {
@@ -124,6 +128,7 @@ export function AccountPickerList({
     <ScrollView
       style={styles.scroll}
       contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       bounces={false}
     >
@@ -160,10 +165,10 @@ export function AccountPickerList({
                   !selectedId && styles.rowTitleSelected,
                 ]}
               >
-                Sin cuenta
+                {noneLabel}
               </Text>
               <Text style={[styles.rowSub, { color: theme.textMuted }]}>
-                Opcional · no afecta saldos
+                {noneSubtitle}
               </Text>
             </View>
             {!selectedId ? <Ionicons name="checkmark" size={18} color={theme.primary} /> : null}

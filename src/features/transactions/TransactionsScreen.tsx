@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
+  Modal,
   Pressable,
   ScrollView,
   SectionList,
@@ -12,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
+import { AccountPickerList, resolveAccountDisplayLast4 } from '../../components/AccountPickerList';
 import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums, type Theme } from '../../core/theme/tokens';
@@ -37,6 +39,12 @@ const DAY_FORMATTER = new Intl.DateTimeFormat('es-CO', {
   day: 'numeric',
   month: 'short',
 });
+const DAY_WITH_YEAR_FORMATTER = new Intl.DateTimeFormat('es-CO', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 const MONTH_FORMATTER = new Intl.DateTimeFormat('es-CO', {
   month: 'long',
   year: 'numeric',
@@ -46,7 +54,13 @@ const SHORT_MONTH_FORMATTER = new Intl.DateTimeFormat('es-CO', {
   year: '2-digit',
 });
 
-const formatDayHeader = (isoDate: string) => DAY_FORMATTER.format(new Date(isoDate));
+const formatDayHeader = (isoDate: string) => {
+  const date = new Date(isoDate);
+  if (date.getFullYear() !== new Date().getFullYear()) {
+    return DAY_WITH_YEAR_FORMATTER.format(date);
+  }
+  return DAY_FORMATTER.format(date);
+};
 
 const formatMonthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -117,6 +131,7 @@ const TransactionRow = memo(function TransactionRow({
           <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
             {tx.category} · {formatShortDate(tx.occurredAt)}
             {accountName ? ` · ${accountName}` : ''}
+            {tx.installmentCount && tx.installmentCount >= 2 ? ` · ${tx.installmentCount} cuotas` : ''}
             {tx.originalCurrency && tx.originalAmount != null && tx.originalCurrency !== tx.currency
               ? ` · ${formatMoney(tx.originalAmount, tx.originalCurrency)}`
               : ''}
@@ -136,30 +151,46 @@ export function TransactionsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useAppNavigation();
 
-  const { currency, transactions, accounts, deleteTransaction } = useFinanceStore(
+  const { currency, transactions, accounts, cards, holdings, deleteTransaction } = useFinanceStore(
     useShallow((state) => ({
       currency: state.settings.currency,
       transactions: state.transactions,
       accounts: state.accounts,
+      cards: state.cards,
+      holdings: state.holdings,
       deleteTransaction: state.deleteTransaction,
     })),
   );
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
+  const [searchAllHistory, setSearchAllHistory] = useState(true);
+  const [accountFilterId, setAccountFilterId] = useState<string | undefined>(undefined);
+  const [accountFilterOpen, setAccountFilterOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
   const closeOpenRow = useRef<(() => void) | null>(null);
   const [movementFilter, setMovementFilter] = useState<MovementFilter>('all');
-  const [selectedMonthKey, setSelectedMonthKey] = useState(() => monthKey());
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() => monthKey());
 
   const currentMonthKey = monthKey();
+  const isAllHistoryMode =
+    selectedMonthKey === 'ALL' || (deferredSearch.trim().length > 0 && searchAllHistory);
 
   const accountNamesById = useMemo(
     () => new Map(accounts.map((item) => [item.id, item.name])),
     [accounts],
   );
+  const filteredAccount = useMemo(
+    () => (accountFilterId ? accounts.find((acc) => acc.id === accountFilterId) : undefined),
+    [accountFilterId, accounts],
+  );
+  const filteredAccountLabel = useMemo(() => {
+    if (!filteredAccount) return 'Cuenta';
+    const last4 = resolveAccountDisplayLast4(filteredAccount, cards);
+    return last4 ? `${filteredAccount.name} · ••${last4}` : filteredAccount.name;
+  }, [cards, filteredAccount]);
 
   const monthOptions = useMemo(() => {
     const now = new Date();
@@ -170,7 +201,7 @@ export function TransactionsScreen() {
 
     const [oldestYear, oldestMonth] = oldestKey.split('-').map(Number);
     const oldestDate = new Date(oldestYear, oldestMonth - 1, 1);
-    const months: Array<{ id: string; label: string }> = [];
+    const months: Array<{ id: string; label: string }> = [{ id: 'ALL', label: 'Todo' }];
     let cursor = new Date(now.getFullYear(), now.getMonth(), 1);
 
     while (cursor >= oldestDate) {
@@ -193,41 +224,78 @@ export function TransactionsScreen() {
   }, [transactions, currentMonthKey]);
 
   const oldestMonthKey = monthOptions[monthOptions.length - 1]?.id ?? currentMonthKey;
-  const canGoNext = selectedMonthKey < currentMonthKey;
-  const canGoPrev = selectedMonthKey > oldestMonthKey;
+  const canGoNext = selectedMonthKey !== 'ALL' && selectedMonthKey < currentMonthKey;
+  const canGoPrev = selectedMonthKey !== 'ALL' && selectedMonthKey > oldestMonthKey;
 
-  const monthlyTransactions = useMemo(
+  const scopedTransactions = useMemo(
     () =>
-      transactions.filter(
-        (tx) => !isBalanceAdjustment(tx) && monthKeyFromIso(tx.occurredAt) === selectedMonthKey,
-      ),
-    [transactions, selectedMonthKey],
+      transactions.filter((tx) => {
+        if (isBalanceAdjustment(tx)) return false;
+        if (!isAllHistoryMode && monthKeyFromIso(tx.occurredAt) !== selectedMonthKey) return false;
+        if (
+          accountFilterId &&
+          tx.accountId !== accountFilterId &&
+          tx.destinationAccountId !== accountFilterId
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [accountFilterId, isAllHistoryMode, selectedMonthKey, transactions],
   );
 
+  const filteredTransactions = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return scopedTransactions.filter((tx) => {
+      if (movementFilter !== 'all' && tx.type !== movementFilter) return false;
+      if (!q) return true;
+      const accName = tx.accountId ? (accountNamesById.get(tx.accountId) ?? '').toLowerCase() : '';
+      const destName = tx.destinationAccountId
+        ? (accountNamesById.get(tx.destinationAccountId) ?? '').toLowerCase()
+        : '';
+      const note = (tx.note ?? '').toLowerCase();
+      return (
+        tx.merchant.toLowerCase().includes(q) ||
+        tx.category.toLowerCase().includes(q) ||
+        note.includes(q) ||
+        accName.includes(q) ||
+        destName.includes(q)
+      );
+    });
+  }, [accountNamesById, deferredSearch, movementFilter, scopedTransactions]);
+
   const monthSummary = useMemo(() => {
+    const hasActiveFilter =
+      deferredSearch.trim().length > 0 || movementFilter !== 'all' || Boolean(accountFilterId);
+    const source = hasActiveFilter ? filteredTransactions : scopedTransactions;
     let totalIncome = 0;
     let totalExpense = 0;
-    for (const tx of monthlyTransactions) {
+    for (const tx of source) {
       if (tx.type === 'income') totalIncome += tx.amount;
       else if (tx.type === 'expense') totalExpense += tx.amount;
     }
+    const baseLabel = isAllHistoryMode ? 'Todo el historial' : formatMonthLabel(selectedMonthKey);
     return {
       totalIncome,
       totalExpense,
       net: totalIncome - totalExpense,
-      monthLabel: formatMonthLabel(selectedMonthKey),
+      count: source.length,
+      monthLabel: hasActiveFilter ? `${baseLabel} · ${source.length}` : baseLabel,
     };
-  }, [monthlyTransactions, selectedMonthKey]);
+  }, [
+    accountFilterId,
+    deferredSearch,
+    filteredTransactions,
+    isAllHistoryMode,
+    movementFilter,
+    scopedTransactions,
+    selectedMonthKey,
+  ]);
 
   const sections = useMemo<DaySection[]>(() => {
-    const q = deferredSearch.trim().toLowerCase();
     const groups = new Map<string, Transaction[]>();
 
-    for (const tx of monthlyTransactions) {
-      if (movementFilter !== 'all' && tx.type !== movementFilter) continue;
-      if (q && !tx.merchant.toLowerCase().includes(q) && !tx.category.toLowerCase().includes(q)) {
-        continue;
-      }
+    for (const tx of filteredTransactions) {
       const key = new Date(tx.occurredAt).toDateString();
       const bucket = groups.get(key);
       if (bucket) bucket.push(tx);
@@ -252,7 +320,7 @@ export function TransactionsScreen() {
           data: items,
         };
       });
-  }, [deferredSearch, monthlyTransactions, movementFilter]);
+  }, [filteredTransactions]);
 
   const handleRowOpened = useCallback((close: () => void) => {
     if (closeOpenRow.current && closeOpenRow.current !== close) {
@@ -404,7 +472,7 @@ export function TransactionsScreen() {
       <View style={styles.searchWrap}>
         <Ionicons name="search-outline" size={16} color={theme.textMuted} style={styles.searchIcon} />
         <Field
-          placeholder="Buscar comercio o categoría"
+          placeholder="Buscar comercio, categoría, cuenta o nota…"
           value={search}
           onChangeText={setSearch}
           style={[
@@ -419,11 +487,59 @@ export function TransactionsScreen() {
         ) : null}
       </View>
 
+      {search.trim().length > 0 && selectedMonthKey !== 'ALL' ? (
+        <View style={styles.searchScopeRow}>
+          <Text style={[styles.searchScopeHint, { color: theme.textMuted }]}>
+            {searchAllHistory
+              ? 'Buscando en todo el historial'
+              : `Buscando solo en ${formatMonthLabel(selectedMonthKey)}`}
+          </Text>
+          <Pressable hitSlop={8} onPress={() => setSearchAllHistory((prev) => !prev)}>
+            <Text style={[styles.searchScopeToggle, { color: theme.primary }]}>
+              {searchAllHistory ? 'Solo este mes' : 'Buscar en todo'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filterRow}
       >
+        <Pressable
+          onPress={() => {
+            if (accountFilterId) setAccountFilterId(undefined);
+            else setAccountFilterOpen(true);
+          }}
+          style={[
+            styles.filterPill,
+            styles.accountFilterPill,
+            { borderColor: accountFilterId ? theme.text : theme.border },
+            accountFilterId ? { backgroundColor: theme.text } : null,
+          ]}
+        >
+          <Ionicons
+            name="wallet-outline"
+            size={13}
+            color={accountFilterId ? theme.background : theme.textMuted}
+          />
+          <Text
+            style={[
+              styles.filterText,
+              { color: accountFilterId ? theme.background : theme.textMuted },
+            ]}
+            numberOfLines={1}
+          >
+            {filteredAccountLabel}
+          </Text>
+          <Ionicons
+            name={accountFilterId ? 'close' : 'chevron-down'}
+            size={12}
+            color={accountFilterId ? theme.background : theme.textMuted}
+          />
+        </Pressable>
+
         {FILTER_OPTIONS.map((item) => {
           const active = movementFilter === item.id;
           return (
@@ -505,6 +621,47 @@ export function TransactionsScreen() {
           setDeletingTx(null);
         }}
       />
+
+      <Modal
+        visible={accountFilterOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAccountFilterOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={styles.sheetDismiss} onPress={() => setAccountFilterOpen(false)} />
+          <View
+            style={[
+              styles.sheetCard,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                paddingBottom: Math.max(insets.bottom + 14, 20),
+              },
+            ]}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: theme.text }]}>Filtrar por cuenta</Text>
+              <Pressable hitSlop={10} onPress={() => setAccountFilterOpen(false)}>
+                <Ionicons name="close" size={20} color={theme.textMuted} />
+              </Pressable>
+            </View>
+            <AccountPickerList
+              accounts={accounts}
+              cards={cards}
+              holdings={holdings}
+              selectedId={accountFilterId}
+              allowNone
+              noneLabel="Todas las cuentas"
+              noneSubtitle="Mostrar movimientos de todas las cuentas"
+              onSelect={(selectedId) => {
+                setAccountFilterId(selectedId);
+                setAccountFilterOpen(false);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -671,5 +828,55 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 13,
     textAlign: 'center',
+  },
+  searchScopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginBottom: 10,
+  },
+  searchScopeHint: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  searchScopeToggle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  accountFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    maxWidth: 180,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(9, 9, 11, 0.65)',
+    justifyContent: 'flex-end',
+  },
+  sheetDismiss: {
+    flex: 1,
+  },
+  sheetCard: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    maxHeight: '72%',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  sheetTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
 });

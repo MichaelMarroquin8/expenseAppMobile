@@ -6,7 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { ConfirmModal, PremiumCard, Screen } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
+import { tabularNums } from '../../core/theme/tokens';
 import { formatMoney, formatShortDate } from '../../core/utils/format';
+import { installmentProgress } from '../../domain/installments';
 import { Transaction } from '../../domain/models';
 import { useFinanceStore } from '../../store/useFinanceStore';
 import { QuickAddTransactionModal } from './QuickAddTransactionModal';
@@ -70,6 +72,14 @@ export function TransactionDetailScreen() {
       ? `${sourceAccount?.name ?? 'Cuenta'} → ${destinationAccount?.name ?? 'Cuenta'}`
       : (sourceAccount?.name ?? 'Sin cuenta');
   const signedAmount = `${tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}${formatMoney(tx.amount, currency)}`;
+  const installmentInfo = installmentProgress(tx);
+  const installmentLabel = installmentInfo
+    ? installmentInfo.status === 'active'
+      ? `Cuota ${installmentInfo.currentInstallment} de ${installmentInfo.totalInstallments} · ${formatMoney(installmentInfo.monthlyQuota, currency)}/mes`
+      : installmentInfo.status === 'completed'
+        ? `Finalizada (${installmentInfo.totalInstallments} cuotas)`
+        : `${installmentInfo.totalInstallments} cuotas · ${formatMoney(installmentInfo.monthlyQuota, currency)}/mes`
+    : null;
 
   return (
     <Screen>
@@ -94,11 +104,11 @@ export function TransactionDetailScreen() {
               </Text>
             </View>
             <View style={styles.amountCol}>
-              <Text style={[styles.amount, { color: amountColor }]}>{signedAmount}</Text>
+              <Text style={[styles.amount, tabularNums, { color: amountColor }]}>{signedAmount}</Text>
               {tx.originalCurrency &&
               tx.originalAmount != null &&
               tx.originalCurrency !== tx.currency ? (
-                <Text style={[styles.originalAmount, { color: theme.textMuted }]}>
+                <Text style={[styles.originalAmount, tabularNums, { color: theme.textMuted }]}>
                   {formatMoney(tx.originalAmount, tx.originalCurrency)}
                 </Text>
               ) : null}
@@ -108,6 +118,7 @@ export function TransactionDetailScreen() {
           <View style={[styles.details, { borderTopColor: theme.border }]}>
             <DetailRow label="Fecha" value={formatShortDate(tx.occurredAt)} />
             <DetailRow label="Cuenta" value={accountLabel} />
+            {installmentLabel ? <DetailRow label="Cuotas" value={installmentLabel} /> : null}
             <DetailRow label="Origen" value={SOURCE_LABEL[tx.source]} />
             <DetailRow label="Nota" value={tx.note?.trim() ? tx.note : 'Sin nota'} />
           </View>
@@ -116,9 +127,9 @@ export function TransactionDetailScreen() {
             accessibilityRole="button"
             accessibilityLabel="Editar movimiento"
             onPress={() => setEditing(true)}
-            style={[styles.primaryButton, { backgroundColor: theme.primary }]}
+            style={[styles.primaryButton, { backgroundColor: theme.text }]}
           >
-            <Text style={styles.primaryButtonText}>Editar movimiento</Text>
+            <Text style={[styles.primaryButtonText, { color: theme.background }]}>Editar movimiento</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"

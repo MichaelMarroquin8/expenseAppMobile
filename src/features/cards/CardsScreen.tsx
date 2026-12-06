@@ -5,8 +5,8 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
-import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
-import { inkSeries } from '../../core/theme/tokens';
+import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
+import { inkSeries, tabularNums } from '../../core/theme/tokens';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { formatAmountInput, formatMoney, parseAmountInput } from '../../core/utils/format';
 import { accountLast4, defaultIconForKind, isBankAccount, normalizeAccountKind } from '../../domain/accounts';
@@ -228,23 +228,28 @@ function CardEditor({ cardId, accountId, afterSave, scrollRef }: CardEditorProps
         ) : null}
 
         <View style={styles.segmentRow}>
-          {(['credit', 'debit'] as const).map((item) => (
-            <Pressable
-              key={item}
-              onPress={() => selectType(item)}
-              disabled={typeLocked}
-              style={[
-                styles.segment,
-                { borderColor: theme.border },
-                item === cardType && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
-                typeLocked && item !== cardType && { opacity: 0.45 },
-              ]}
-            >
-              <Text style={[styles.segmentText, { color: theme.text }]}>
-                {item === 'credit' ? 'Crédito' : 'Débito'}
-              </Text>
-            </Pressable>
-          ))}
+          {(['credit', 'debit'] as const).map((item) => {
+            const active = item === cardType;
+            return (
+              <Pressable
+                key={item}
+                onPress={() => selectType(item)}
+                disabled={typeLocked}
+                style={[
+                  styles.segment,
+                  {
+                    borderColor: active ? theme.text : theme.border,
+                    backgroundColor: active ? theme.text : 'transparent',
+                  },
+                  typeLocked && !active && { opacity: 0.4 },
+                ]}
+              >
+                <Text style={[styles.segmentText, { color: active ? theme.background : theme.text }]}>
+                  {item === 'credit' ? 'Crédito' : 'Débito'}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={styles.inlineFields}>
@@ -388,11 +393,14 @@ function CardEditor({ cardId, accountId, afterSave, scrollRef }: CardEditorProps
                   }}
                   style={[
                     styles.dayChip,
-                    { borderColor: errors.bank ? theme.danger : theme.border, paddingHorizontal: 12 },
-                    selected && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
+                    {
+                      borderColor: selected ? theme.text : errors.bank ? theme.danger : theme.border,
+                      backgroundColor: selected ? theme.text : 'transparent',
+                      paddingHorizontal: 12,
+                    },
                   ]}
                 >
-                  <Text style={[styles.dayText, { color: selected ? theme.primary : theme.text }]}>
+                  <Text style={[styles.dayText, { color: selected ? theme.background : theme.text }]}>
                     {account.name}
                     {digits ? ` · ${digits}` : ''}
                   </Text>
@@ -495,33 +503,82 @@ export function CardsScreen() {
         ref={scrollRef}
         style={styles.flex}
         keyboardDismissMode="on-drag"
-        contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 24, 32) }]}
+        contentContainerStyle={[styles.container, { paddingBottom: Math.max(insets.bottom + 36, 48) }]}
       >
-        <SectionTitle title="Tarjetas y métodos de pago" subtitle="Solo se guardan últimos 4 dígitos" />
+        <Text style={[styles.eyebrow, { color: theme.textMuted }]}>NUEVA TARJETA</Text>
         <CardEditor afterSave="reset" scrollRef={scrollRef} />
+
+        {cards.length > 0 ? (
+          <Text style={[styles.eyebrow, { color: theme.textMuted }]}>TUS TARJETAS</Text>
+        ) : null}
 
         {cards.map((card) => {
           const debt = cardDebt(card, accounts);
           const available = cardAvailable(card, accounts);
+          const accent = card.color || theme.primary;
           return (
-            <Pressable key={card.id} onPress={() => navigation.navigate('CardDetail', { cardId: card.id })}>
-              <PremiumCard style={{ backgroundColor: `${card.color}18` }}>
-                <View style={styles.header}>
-                  <Text style={[styles.alias, { color: theme.text }]}>{card.alias}</Text>
-                  <Text style={[styles.type, { color: theme.textMuted }]}>
-                    {card.cardType === 'credit' ? 'CRÉDITO' : 'DÉBITO'}
-                  </Text>
+            <Pressable
+              key={card.id}
+              onPress={() => navigation.navigate('CardDetail', { cardId: card.id })}
+              style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+            >
+              <PremiumCard>
+                <View style={styles.cardTopRow}>
+                  <View style={[styles.cardBadge, { backgroundColor: `${accent}1E` }]}>
+                    <Ionicons
+                      name={card.cardType === 'credit' ? 'card-outline' : 'wallet-outline'}
+                      size={18}
+                      color={accent}
+                    />
+                  </View>
+                  <View style={styles.cardInfo}>
+                    <View style={styles.header}>
+                      <Text style={[styles.alias, { color: theme.text }]} numberOfLines={1}>
+                        {card.alias}
+                      </Text>
+                      <View style={[styles.typeBadge, { backgroundColor: theme.surface }]}>
+                        <Text style={[styles.type, { color: theme.textMuted }]}>
+                          {card.cardType === 'credit' ? 'CRÉDITO' : 'DÉBITO'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.bank, tabularNums, { color: theme.textMuted }]}>
+                      {card.bank} · •••• {card.last4}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
                 </View>
-                <Text style={[styles.bank, { color: theme.textMuted }]}>
-                  {card.bank} · **** {card.last4}
-                </Text>
                 {card.cardType === 'credit' ? (
-                  <Text style={[styles.metaLine, { color: theme.text }]}>
-                    Deuda {formatMoney(debt, currency)}
-                    {available != null ? ` · Disponible ${formatMoney(available, currency)}` : ''}
-                  </Text>
+                  <View style={[styles.creditStrip, { borderTopColor: theme.border }]}>
+                    <View>
+                      <Text style={[styles.creditLabel, { color: theme.textMuted }]}>Deuda actual</Text>
+                      <Text
+                        style={[
+                          styles.creditValue,
+                          tabularNums,
+                          { color: debt > 0 ? theme.warning : theme.text },
+                        ]}
+                      >
+                        {formatMoney(debt, currency)}
+                      </Text>
+                    </View>
+                    {available != null ? (
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.creditLabel, { color: theme.textMuted }]}>Cupo disponible</Text>
+                        <Text
+                          style={[
+                            styles.creditValue,
+                            tabularNums,
+                            { color: available < 0 ? theme.danger : theme.text },
+                          ]}
+                        >
+                          {formatMoney(available, currency)}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                 ) : (
-                  <Text style={[styles.metaLine, { color: theme.textMuted }]}>Toca para ver los movimientos</Text>
+                  <Text style={[styles.metaLine, { color: theme.textMuted }]}>Toca para ver movimientos</Text>
                 )}
               </PremiumCard>
             </Pressable>
@@ -579,9 +636,35 @@ const styles = StyleSheet.create({
   saveButtonText: { fontWeight: '700' },
   deleteButton: { alignItems: 'center', paddingTop: 14, paddingBottom: 4 },
   deleteButtonText: { fontWeight: '700', fontSize: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  alias: { fontSize: 18, fontWeight: '800' },
-  type: { fontSize: 12, fontWeight: '700' },
-  bank: { marginTop: 4, fontSize: 13 },
-  metaLine: { marginTop: 10, fontSize: 14, fontWeight: '700' },
+  eyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardInfo: { flex: 1, minWidth: 0 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  alias: { fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  typeBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  type: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  bank: { marginTop: 2, fontSize: 12 },
+  creditStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  creditLabel: { fontSize: 11, fontWeight: '500', marginBottom: 2 },
+  creditValue: { fontSize: 14, fontWeight: '700' },
+  metaLine: { marginTop: 10, fontSize: 12 },
 });

@@ -171,6 +171,14 @@ const sanitizeRemoteTransaction = (raw: unknown, fallbackId: string): Transactio
   if (Array.isArray(raw.generatedPeriods)) {
     tx.generatedPeriods = raw.generatedPeriods.filter((item): item is string => typeof item === 'string');
   }
+  if (
+    typeof raw.installmentCount === 'number' &&
+    Number.isInteger(raw.installmentCount) &&
+    raw.installmentCount >= 2 &&
+    raw.installmentCount <= 60
+  ) {
+    tx.installmentCount = raw.installmentCount;
+  }
   if (isStringUpTo(raw.updatedAt, 40)) tx.updatedAt = raw.updatedAt;
   return tx;
 };
@@ -237,6 +245,15 @@ const transactionRuleIssue = (data: Record<string, unknown>): string | null => {
   }
   if ('recurringPaused' in data && typeof data.recurringPaused !== 'boolean') {
     return 'recurringPaused';
+  }
+  if (
+    'installmentCount' in data &&
+    (typeof data.installmentCount !== 'number' ||
+      !Number.isInteger(data.installmentCount) ||
+      data.installmentCount < 1 ||
+      data.installmentCount > 60)
+  ) {
+    return 'installmentCount';
   }
   return null;
 };

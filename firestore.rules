@@ -102,6 +102,7 @@ service cloud.firestore {
         && (!('detectionId' in data) || isValidString(data.detectionId, 500))
         && (!('recurringRule' in data) || data.recurringRule in ['daily', 'weekly', 'monthly'])
         && (!('recurringPaused' in data) || data.recurringPaused is bool)
+        && (!('installmentCount' in data) || (data.installmentCount is int && data.installmentCount >= 1 && data.installmentCount <= 60))
         && (!('updatedAt' in data) || isValidString(data.updatedAt, 40));
     }
 

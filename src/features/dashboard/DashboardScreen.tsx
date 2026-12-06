@@ -13,6 +13,7 @@ import { isBalanceAdjustment } from '../../domain/accounts';
 import { budgetSnapshots } from '../../domain/budgets';
 import { summarizeNetWorth } from '../../domain/netWorth';
 import { summarizeRecurring } from '../../domain/recurring';
+import { summarizeInstallments } from '../../domain/installments';
 import { buildReminders } from '../../domain/reminders';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
@@ -82,7 +83,13 @@ export function DashboardScreen() {
     () => summarizeRecurring(transactions),
     [transactions],
   );
-  const realAvailable = netWorth.liquid - recurringOverview.remainingMonthExpenses;
+  const installmentsOverview = useMemo(
+    () => summarizeInstallments(transactions, { projectionMonths: 1 }),
+    [transactions],
+  );
+  const monthlyCommitments =
+    recurringOverview.remainingMonthExpenses + installmentsOverview.monthlyQuotaTotal;
+  const realAvailable = netWorth.liquid - monthlyCommitments;
   const hasAnyRecurring =
     recurringOverview.activeExpenseCount > 0 ||
     recurringOverview.activeIncomeCount > 0 ||
@@ -317,19 +324,25 @@ export function DashboardScreen() {
         </PremiumCard>
         </Pressable>
 
-        {/* Disponible real después de gastos fijos pendientes del mes */}
-        {recurringOverview.remainingMonthExpenses > 0 ? (
+        {/* Disponible real después de gastos fijos pendientes y cuotas TC del mes */}
+        {monthlyCommitments > 0 ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Ver gastos fijos y recurrentes"
-            onPress={() => navigation.navigate('Recurring')}
+            accessibilityLabel="Ver compromisos del mes"
+            onPress={() =>
+              navigation.navigate(
+                recurringOverview.remainingMonthExpenses > 0 ? 'Recurring' : 'Cards',
+              )
+            }
             style={({ pressed }) => [styles.cardPress, pressed && styles.pressed]}
           >
             <PremiumCard>
               <View style={styles.cardHeaderRow}>
                 <Text style={[styles.cardTitle, { color: theme.text }]}>Disponible real</Text>
                 <View style={styles.inlineLink}>
-                  <Text style={[styles.footCaption, { color: theme.textMuted }]}>Ver fijos</Text>
+                  <Text style={[styles.footCaption, { color: theme.textMuted }]}>
+                    {recurringOverview.remainingMonthExpenses > 0 ? 'Ver fijos' : 'Ver tarjetas'}
+                  </Text>
                   <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
                 </View>
               </View>
@@ -356,14 +369,26 @@ export function DashboardScreen() {
                     {money(netWorth.liquid)}
                   </Text>
                 </View>
-                <View style={styles.realBreakdownRow}>
-                  <Text style={[styles.footCaption, { color: theme.textMuted }]}>
-                    Fijos pendientes ({recurringOverview.upcomingExpenses.length})
-                  </Text>
-                  <Text style={[styles.realBreakdownVal, tabularNums, { color: theme.danger }]}>
-                    -{money(recurringOverview.remainingMonthExpenses)}
-                  </Text>
-                </View>
+                {recurringOverview.remainingMonthExpenses > 0 ? (
+                  <View style={styles.realBreakdownRow}>
+                    <Text style={[styles.footCaption, { color: theme.textMuted }]}>
+                      Fijos pendientes ({recurringOverview.upcomingExpenses.length})
+                    </Text>
+                    <Text style={[styles.realBreakdownVal, tabularNums, { color: theme.danger }]}>
+                      -{money(recurringOverview.remainingMonthExpenses)}
+                    </Text>
+                  </View>
+                ) : null}
+                {installmentsOverview.monthlyQuotaTotal > 0 ? (
+                  <View style={styles.realBreakdownRow}>
+                    <Text style={[styles.footCaption, { color: theme.textMuted }]}>
+                      Cuotas TC este mes ({installmentsOverview.activePlans.length})
+                    </Text>
+                    <Text style={[styles.realBreakdownVal, tabularNums, { color: theme.danger }]}>
+                      -{money(installmentsOverview.monthlyQuotaTotal)}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             </PremiumCard>
           </Pressable>

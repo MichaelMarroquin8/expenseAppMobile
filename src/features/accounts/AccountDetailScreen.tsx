@@ -14,7 +14,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { ConfirmModal, Field, PremiumCard, Screen } from '../../components/ui';
+import { InstallmentsSection } from '../../components/InstallmentsSection';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
+import { tabularNums } from '../../core/theme/tokens';
 import {
   formatAmountInput,
   getCurrencyFractionDigits,
@@ -304,21 +306,25 @@ export function AccountDetailScreen() {
           { paddingBottom: Math.max(insets.bottom + 96, 120) },
         ]}
       >
-        <PremiumCard style={[styles.hero, { borderColor: account.color }]}>
-          <View style={styles.watermark} pointerEvents="none">
-            <Ionicons name={iconName} size={78} color={theme.textMuted} style={{ opacity: 0.22 }} />
+        <PremiumCard style={styles.hero}>
+          <View style={styles.heroHeadRow}>
+            <View style={[styles.heroIconBadge, { backgroundColor: `${account.color || theme.primary}1C` }]}>
+              <Ionicons name={iconName} size={20} color={account.color || theme.primary} />
+            </View>
+            <Text style={[styles.heroName, { color: theme.text }]} numberOfLines={1}>
+              {account.name}
+            </Text>
           </View>
-          <Text style={[styles.heroName, { color: theme.text }]}>{account.name}</Text>
           <View style={styles.balanceRow}>
             <Text style={[styles.currencyCode, { color: theme.textMuted }]}>{currency}</Text>
-            <Text style={[styles.balanceValue, { color: theme.text }]}>
+            <Text style={[styles.balanceValue, tabularNums, { color: theme.text }]}>
               {formatPlainAmount(balance, currency)}
             </Text>
             <Pressable
               onPress={openAdjust}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel={investment ? 'Editar cuenta' : 'Ajustar saldo'}
+              accessibilityLabel="Ajustar saldo"
             >
               <Ionicons name="pencil" size={16} color={theme.textMuted} />
             </Pressable>
@@ -337,6 +343,18 @@ export function AccountDetailScreen() {
 
         {receivable ? <ReceivableLedger account={account} /> : null}
         {investment ? <InvestmentLedger account={account} /> : null}
+        {normalizeAccountKind(account.kind) === 'credit_card' ? (
+          <InstallmentsSection
+            transactions={transactions}
+            currency={currency}
+            accountId={account.id}
+            cardId={cards.find((item) => item.accountId === account.id)?.id}
+            onSelectTransaction={(tx) => {
+              setEditingTx(tx);
+              setComposeOpen(true);
+            }}
+          />
+        ) : null}
 
         {receivable ? (
           <Text style={[styles.heroHint, { color: theme.textMuted, marginBottom: 8 }]}>
@@ -348,8 +366,8 @@ export function AccountDetailScreen() {
           <Text style={[styles.monthTitle, { color: theme.text }]}>
             {formatMonthShort(selectedMonthKey)}
           </Text>
-          <Text style={[styles.monthTotals, { color: theme.textMuted }]}>
-            Gastos: {formatPlainAmount(monthTotals.expense, currency)} Ingresos:{' '}
+          <Text style={[styles.monthTotals, tabularNums, { color: theme.textMuted }]}>
+            Gastos: {formatPlainAmount(monthTotals.expense, currency)} · Ingresos:{' '}
             {formatPlainAmount(monthTotals.income, currency)}
           </Text>
         </View>
@@ -375,6 +393,18 @@ export function AccountDetailScreen() {
                     : delta >= 0
                       ? 'arrow-down'
                       : 'arrow-up';
+                const rowToneColor =
+                  tx.type === 'expense'
+                    ? theme.danger
+                    : tx.type === 'income'
+                      ? theme.success
+                      : adjustment
+                        ? theme.textMuted
+                        : delta > 0
+                          ? theme.success
+                          : delta < 0
+                            ? theme.danger
+                            : theme.textMuted;
                 return (
                   <Pressable
                     key={tx.id}
@@ -384,27 +414,24 @@ export function AccountDetailScreen() {
                       setComposeOpen(true);
                     }}
                   >
-                    <View style={[styles.movementIcon, { backgroundColor: `${theme.warning}22` }]}>
-                      <Ionicons name={icon} size={18} color={theme.warning} />
+                    <View style={[styles.movementIcon, { backgroundColor: `${rowToneColor}18` }]}>
+                      <Ionicons name={icon} size={17} color={rowToneColor} />
                     </View>
-                    <Text style={[styles.movementTitle, { color: theme.text }]} numberOfLines={1}>
-                      {movementTitle(tx)}
-                    </Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.movementTitle, { color: theme.text }]} numberOfLines={1}>
+                        {movementTitle(tx)}
+                      </Text>
+                      {tx.installmentCount && tx.installmentCount >= 2 ? (
+                        <Text style={[styles.movementSub, { color: theme.textMuted }]}>
+                          {tx.installmentCount} cuotas
+                        </Text>
+                      ) : null}
+                    </View>
                     <Text
                       style={[
                         styles.movementAmount,
-                        {
-                          color:
-                            tx.type === 'expense'
-                              ? theme.danger
-                              : tx.type === 'income'
-                                ? theme.success
-                                : delta > 0
-                                  ? theme.success
-                                  : delta < 0
-                                    ? theme.danger
-                                    : theme.text,
-                        },
+                        tabularNums,
+                        { color: rowToneColor === theme.textMuted ? theme.text : rowToneColor },
                       ]}
                     >
                       {delta > 0 ? '+' : delta < 0 ? '−' : ''}
@@ -502,9 +529,9 @@ export function AccountDetailScreen() {
               </Pressable>
               <Pressable
                 onPress={saveAdjustment}
-                style={[styles.modalAction, { backgroundColor: theme.primary }]}
+                style={[styles.modalAction, { backgroundColor: theme.text }]}
               >
-                <Text style={[styles.modalActionText, { color: '#fff' }]}>Guardar</Text>
+                <Text style={[styles.modalActionText, { color: theme.background }]}>Guardar</Text>
               </Pressable>
             </View>
           </View>
@@ -544,12 +571,19 @@ const styles = StyleSheet.create({
   hero: {
     overflow: 'hidden',
   },
-  watermark: {
-    position: 'absolute',
-    right: 8,
-    top: 8,
+  heroHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
-  heroName: { fontSize: 18, fontWeight: '800' },
+  heroIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroName: { fontSize: 17, fontWeight: '700', flex: 1 },
   balanceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -594,7 +628,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  movementTitle: { flex: 1, fontSize: 15, fontWeight: '700' },
+  movementTitle: { fontSize: 15, fontWeight: '700' },
+  movementSub: { fontSize: 11.5, marginTop: 1 },
   movementAmount: { fontSize: 15, fontWeight: '700' },
   monthNav: {
     flexDirection: 'row',

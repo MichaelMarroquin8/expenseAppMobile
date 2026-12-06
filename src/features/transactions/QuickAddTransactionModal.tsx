@@ -26,6 +26,7 @@ import { ConfirmModal, Field } from '../../components/ui';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
 import { findCurrency } from '../../core/constants/currencies';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
+import { tabularNums } from '../../core/theme/tokens';
 import {
   amountToRaw,
   formatAmountInput,
@@ -44,6 +45,12 @@ import {
 } from '../../domain/accounts';
 import { summarizePositions } from '../../domain/investments';
 import { budgetCrossingMessage } from '../../domain/budgets';
+import {
+  INSTALLMENT_PRESETS,
+  isCreditCardAccount,
+  MAX_INSTALLMENTS,
+  normalizeInstallmentCount,
+} from '../../domain/installments';
 import { FinanceAccount, Transaction } from '../../domain/models';
 import { matchMerchantRule } from '../../domain/merchantRules';
 import { useFinanceStore } from '../../store/useFinanceStore';
@@ -193,11 +200,29 @@ export function QuickAddTransactionModal({
   const [calendarMonth, setCalendarMonth] = useState(new Date());
   const [entryCurrency, setEntryCurrency] = useState(defaultCurrency);
   const [recurringRule, setRecurringRule] = useState<Transaction['recurringRule']>(undefined);
+  const [installmentCount, setInstallmentCount] = useState<number>(1);
+  const [customInstallmentsOpen, setCustomInstallmentsOpen] = useState(false);
+  const [customInstallmentsRaw, setCustomInstallmentsRaw] = useState('');
   const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [categoryDeleteOpen, setCategoryDeleteOpen] = useState(false);
   const [rates, setRates] = useState<Record<string, number> | null>(null);
+  const [formError, setFormError] = useState<{
+    field: 'amount' | 'accounts' | 'rate';
+    message: string;
+  } | null>(null);
   const keypadAnim = useRef(new Animated.Value(1)).current;
+  const amountShakeAnim = useRef(new Animated.Value(0)).current;
+
+  const triggerAmountShake = () => {
+    amountShakeAnim.setValue(0);
+    Animated.sequence([
+      Animated.timing(amountShakeAnim, { toValue: 8, duration: 45, useNativeDriver: true }),
+      Animated.timing(amountShakeAnim, { toValue: -8, duration: 45, useNativeDriver: true }),
+      Animated.timing(amountShakeAnim, { toValue: 5, duration: 40, useNativeDriver: true }),
+      Animated.timing(amountShakeAnim, { toValue: 0, duration: 40, useNativeDriver: true }),
+    ]).start();
+  };
 
   const draftKey = open
     ? [
@@ -214,6 +239,7 @@ export function QuickAddTransactionModal({
     if (!open) {
       appliedDraft.current = '';
       setAccountSheetOpen(false);
+      setFormError(null);
       lastSuggestedKey.current = '';
       return;
     }
@@ -242,6 +268,13 @@ export function QuickAddTransactionModal({
       setCardId(editingTransaction.cardId);
       setOccurredAtInput(toLocalDateInput(validDate));
       setRecurringRule(editingTransaction.recurring ? editingTransaction.recurringRule : undefined);
+      const savedInstallments = editingTransaction.installmentCount ?? 1;
+      setInstallmentCount(savedInstallments);
+      const isCustomSaved =
+        savedInstallments >= 2 &&
+        !(INSTALLMENT_PRESETS as readonly number[]).includes(savedInstallments);
+      setCustomInstallmentsOpen(isCustomSaved);
+      setCustomInstallmentsRaw(isCustomSaved ? String(savedInstallments) : '');
       setCalendarMonth(new Date(validDate.getFullYear(), validDate.getMonth(), 1));
       setShowCalendar(false);
       setCurrencyPickerOpen(false);
@@ -284,6 +317,9 @@ export function QuickAddTransactionModal({
     setTransferSlot(null);
     setOccurredAtInput(toLocalDateInput(new Date()));
     setRecurringRule(presetRecurringRule);
+    setInstallmentCount(1);
+    setCustomInstallmentsOpen(false);
+    setCustomInstallmentsRaw('');
     setCalendarMonth(new Date());
     setShowCalendar(false);
     setEntryCurrency(defaultCurrency);
@@ -433,6 +469,10 @@ export function QuickAddTransactionModal({
     () => (type === 'expense' ? cards.filter((card) => card.accountId === accountId) : []),
     [accountId, cards, type],
   );
+  const isCreditCardExpense = useMemo(
+    () => type === 'expense' && isCreditCardAccount(accountId, accounts, cards),
+    [accountId, accounts, cards, type],
+  );
 
   useEffect(() => {
     if (!open || type !== 'expense' || !cardId) return;
@@ -493,17 +533,62 @@ export function QuickAddTransactionModal({
         : type === 'income'
           ? 'Ingreso'
           : category);
-    if (Number.isNaN(entryAmount) || entryAmount <= 0) return;
-    if (isPairedMovement(type) && (!accountId || !destinationAccountId || accountId === destinationAccountId)) return;
-    if (isPairedMovement(type) && !sourceAccounts.some((account) => account.id === accountId)) return;
-    if (isPairedMovement(type) && !destinationAccounts.some((account) => account.id === destinationAccountId)) return;
+    if (Number.isNaN(entryAmount) || entryAmount <= 0) {
+      Keyboard.dismiss();
+      setFormError({
+        field: 'amount',
+        message: 'Ingresa un monto mayor a 0 para guardar.',
+      });
+      triggerAmountShake();
+      return;
+    }
+    if (isPairedMovement(type)) {
+      if (!accountId || !destinationAccountId) {
+        Keyboard.dismiss();
+        setFormError({
+          field: 'accounts',
+          message:
+            type === 'card_payment'
+              ? 'Elige la cuenta de origen y la tarjeta a pagar.'
+              : 'Elige la cuenta de origen y la cuenta de destino.',
+        });
+        return;
+      }
+      if (accountId === destinationAccountId) {
+        Keyboard.dismiss();
+        setFormError({
+          field: 'accounts',
+          message: 'La cuenta de origen y la de destino no pueden ser la misma.',
+        });
+        return;
+      }
+      if (
+        !sourceAccounts.some((account) => account.id === accountId) ||
+        !destinationAccounts.some((account) => account.id === destinationAccountId)
+      ) {
+        Keyboard.dismiss();
+        setFormError({
+          field: 'accounts',
+          message: 'Selecciona cuentas válidas para completar este movimiento.',
+        });
+        return;
+      }
+    }
     const validAccountId =
       accountId && sourceAccounts.some((account) => account.id === accountId) ? accountId : undefined;
     const resolvedCardId = type === 'expense' && validAccountId ? cardId : paymentCardId;
     const resolvedPaymentMethod: 'card' | 'transfer' | 'cash' =
       type === 'expense' && resolvedCardId ? 'card' : validAccountId ? 'transfer' : 'cash';
     const persisted = resolvePersistedAmount(entryAmount);
-    if (!persisted) return;
+    if (!persisted) {
+      Keyboard.dismiss();
+      setFormError({
+        field: 'rate',
+        message: `Esperando la tasa de cambio para convertir ${entryCurrency} a ${defaultCurrency}.`,
+      });
+      return;
+    }
+    setFormError(null);
     const selectedDate = parseLocalDateInput(occurredAtInput) ?? new Date();
     const baseTime = editingTransaction ? new Date(editingTransaction.occurredAt) : new Date();
     const safeTime = Number.isNaN(baseTime.getTime()) ? new Date() : baseTime;
@@ -537,6 +622,9 @@ export function QuickAddTransactionModal({
     const repetition = recurringRule
       ? { recurring: true as const, recurringRule }
       : { recurring: false as const, recurringRule: undefined };
+    const persistedInstallments = isCreditCardExpense
+      ? normalizeInstallmentCount(installmentCount)
+      : undefined;
 
     if (editingTransaction) {
       updateTransaction(editingTransaction.id, {
@@ -553,6 +641,7 @@ export function QuickAddTransactionModal({
         cardId: resolvedCardId,
         paymentMethod: resolvedPaymentMethod,
         occurredAt,
+        installmentCount: persistedInstallments,
         ...repetition,
       });
       warnBudget();
@@ -575,6 +664,7 @@ export function QuickAddTransactionModal({
       cardId: resolvedCardId,
       destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
       occurredAt,
+      installmentCount: persistedInstallments,
       source: 'manual',
       ...repetition,
     });
@@ -599,6 +689,7 @@ export function QuickAddTransactionModal({
     setType(option);
     setDeleteArmed(false);
     setAccountSheetOpen(false);
+    setFormError(null);
     if (isPairedMovement(option)) {
       setStep('amount');
       setTransferSlot(null);
@@ -694,6 +785,7 @@ export function QuickAddTransactionModal({
   const keypadExpandedHeight = 280 + Math.max(insets.bottom, 8);
   const keypad = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', '.'];
   const appendKey = (key: string) => {
+    if (formError?.field === 'amount') setFormError(null);
     setAmountRaw((prev) => {
       if (key === '.' && fractionDigits === 0) return prev;
       if (key === '.' && prev.includes('.')) return prev;
@@ -788,6 +880,7 @@ export function QuickAddTransactionModal({
   };
 
   const selectAccountFromSheet = (id?: string) => {
+    if (formError?.field === 'accounts') setFormError(null);
     if (isPairedMovement(type)) {
       if (id) chooseTransferAccount(id);
       return;
@@ -801,9 +894,11 @@ export function QuickAddTransactionModal({
     const selectedId = slot === 'source' ? accountId : destinationAccountId;
     const account = accounts.find((item) => item.id === selectedId);
     const active = transferSlot === slot;
+    const missingHighlight = formError?.field === 'accounts' && !selectedId;
     return (
       <Pressable
         onPress={() => {
+          Keyboard.dismiss();
           setTransferSlot(slot);
           setAccountSheetOpen(true);
         }}
@@ -817,7 +912,10 @@ export function QuickAddTransactionModal({
         }
         style={[
           styles.transferSlot,
-          { borderColor: active ? theme.primary : theme.border, backgroundColor: theme.card },
+          {
+            borderColor: missingHighlight ? theme.danger : active ? theme.primary : theme.border,
+            backgroundColor: theme.card,
+          },
           active && { backgroundColor: `${theme.primary}14` },
         ]}
       >
@@ -857,27 +955,35 @@ export function QuickAddTransactionModal({
   };
   const typeSegment = (
     <View style={styles.segmentRow}>
-      {(['expense', 'income', 'transfer', 'card_payment'] as const).map((option) => (
-        <Pressable
-          key={option}
-          onPress={() => selectType(option)}
-          style={[
-            styles.segment,
-            { borderColor: theme.border },
-            type === option && { backgroundColor: theme.primary, borderColor: theme.primary },
-          ]}
-        >
-          <Text style={[styles.segmentLabel, { color: type === option ? '#fff' : theme.text }]}>
-            {option === 'expense'
-              ? 'Gasto'
-              : option === 'income'
-                ? 'Ingreso'
-                : option === 'transfer'
-                  ? 'Mover'
-                  : 'Pago'}
-          </Text>
-        </Pressable>
-      ))}
+      {(['expense', 'income', 'transfer', 'card_payment'] as const).map((option) => {
+        const active = type === option;
+        return (
+          <Pressable
+            key={option}
+            onPress={() => selectType(option)}
+            style={[
+              styles.segment,
+              { borderColor: active ? theme.text : theme.border },
+              active && { backgroundColor: theme.text },
+            ]}
+          >
+            <Text
+              style={[
+                styles.segmentLabel,
+                { color: active ? theme.background : theme.textMuted },
+              ]}
+            >
+              {option === 'expense'
+                ? 'Gasto'
+                : option === 'income'
+                  ? 'Ingreso'
+                  : option === 'transfer'
+                    ? 'Mover'
+                    : 'Pago'}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 
@@ -915,14 +1021,17 @@ export function QuickAddTransactionModal({
               <View style={[styles.headerSide, styles.headerSideRight, styles.headerActions]}>
                 <Pressable
                   android_ripple={null}
-                  onPress={() => setCurrencyPickerOpen(true)}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setCurrencyPickerOpen(true);
+                  }}
                   hitSlop={8}
                   style={[styles.fxButton, { borderColor: theme.border, backgroundColor: `${theme.primary}18` }]}
                 >
                   <Ionicons name="swap-horizontal" size={18} color={theme.primary} />
                 </Pressable>
                 <Pressable android_ripple={null} onPress={submit}>
-                  <Text style={[styles.headerAction, { color: theme.primary }]}>Guardar</Text>
+                  <Text style={[styles.headerAction, { color: theme.text }]}>Guardar</Text>
                 </Pressable>
               </View>
             ) : canDeleteSelected ? (
@@ -1053,11 +1162,23 @@ export function QuickAddTransactionModal({
                   </Pressable>
                 ) : null}
 
-                <View style={[styles.amountCard, { borderColor: theme.border, backgroundColor: theme.card }]}>
+                <Animated.View
+                  style={[
+                    styles.amountCard,
+                    {
+                      borderColor: formError?.field === 'amount' ? theme.danger : theme.border,
+                      backgroundColor: theme.card,
+                      transform: [{ translateX: amountShakeAnim }],
+                    },
+                  ]}
+                >
                   <View style={styles.amountRow}>
                     <Pressable
                       android_ripple={null}
-                      onPress={() => setCurrencyPickerOpen(true)}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setCurrencyPickerOpen(true);
+                      }}
                       style={[styles.currencyBadge, { backgroundColor: `${theme.primary}22` }]}
                     >
                       <Text style={[styles.currencyBadgeText, { color: theme.primary }]}>
@@ -1075,7 +1196,19 @@ export function QuickAddTransactionModal({
                       }
                     >
                       <Text
-                        style={[styles.amountValue, { color: amountRaw ? theme.text : theme.textMuted }]}
+                        style={[
+                          styles.amountValue,
+                          tabularNums,
+                          {
+                            color: !amountRaw
+                              ? theme.textMuted
+                              : type === 'expense'
+                                ? theme.danger
+                                : type === 'income'
+                                  ? theme.success
+                                  : theme.text,
+                          },
+                        ]}
                         numberOfLines={1}
                         adjustsFontSizeToFit
                         minimumFontScale={0.65}
@@ -1097,8 +1230,22 @@ export function QuickAddTransactionModal({
                       Se guardará en {defaultCurrency}
                     </Text>
                   ) : null}
-                </View>
+                </Animated.View>
               </View>
+              {formError ? (
+                <View
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.errorBanner,
+                    { backgroundColor: `${theme.danger}16`, borderColor: theme.danger },
+                  ]}
+                >
+                  <Ionicons name="alert-circle" size={16} color={theme.danger} />
+                  <Text style={[styles.errorBannerText, { color: theme.danger }]}>
+                    {formError.message}
+                  </Text>
+                </View>
+              ) : null}
               {isPairedMovement(type) ? (
                 <View style={styles.transferPair}>
                   {renderTransferSlot('source')}
@@ -1136,7 +1283,10 @@ export function QuickAddTransactionModal({
                 </Text>
               ) : (
                 <Pressable
-                  onPress={() => setAccountSheetOpen(true)}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setAccountSheetOpen(true);
+                  }}
                   accessibilityRole="button"
                   accessibilityLabel={
                     selectedSource
@@ -1228,22 +1378,127 @@ export function QuickAddTransactionModal({
                 </>
               ) : null}
 
+              {isCreditCardExpense ? (
+                <View style={styles.installmentsSection}>
+                  <Text style={[styles.blockTitle, { color: theme.text }]}>Cuotas</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={styles.chipsRow}
+                  >
+                    {INSTALLMENT_PRESETS.map((count) => {
+                      const active = !customInstallmentsOpen && installmentCount === count;
+                      return (
+                        <Pressable
+                          key={count}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setCustomInstallmentsOpen(false);
+                            setInstallmentCount(count);
+                          }}
+                          style={[
+                            styles.chip,
+                            {
+                              borderColor: active ? theme.text : theme.border,
+                              backgroundColor: active ? theme.text : 'transparent',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chipLabel,
+                              tabularNums,
+                              { color: active ? theme.background : theme.textMuted },
+                            ]}
+                          >
+                            {count === 1 ? '1 (Contado)' : `${count} cuotas`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                    <Pressable
+                      onPress={() => {
+                        setCustomInstallmentsOpen(true);
+                        if (!customInstallmentsRaw && installmentCount >= 2) {
+                          setCustomInstallmentsRaw(String(installmentCount));
+                        }
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          borderColor: customInstallmentsOpen ? theme.text : theme.border,
+                          backgroundColor: customInstallmentsOpen ? theme.text : 'transparent',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipLabel,
+                          { color: customInstallmentsOpen ? theme.background : theme.textMuted },
+                        ]}
+                      >
+                        Otro
+                      </Text>
+                    </Pressable>
+                  </ScrollView>
+                  {customInstallmentsOpen ? (
+                    <Field
+                      value={customInstallmentsRaw}
+                      onChangeText={(value) => {
+                        const digits = value.replace(/\D/g, '').slice(0, 2);
+                        setCustomInstallmentsRaw(digits);
+                        const parsed = Number(digits);
+                        if (parsed >= 2) {
+                          setInstallmentCount(Math.min(MAX_INSTALLMENTS, parsed));
+                        } else {
+                          setInstallmentCount(1);
+                        }
+                      }}
+                      placeholder={`Número de cuotas (2 a ${MAX_INSTALLMENTS})`}
+                      placeholderTextColor={theme.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      style={[styles.input, tabularNums, { color: theme.text, borderColor: theme.border, marginBottom: 6 }]}
+                    />
+                  ) : null}
+                  {installmentCount >= 2 ? (
+                    <Text style={[styles.installmentPreview, tabularNums, { color: theme.textMuted }]}>
+                      {(() => {
+                        const parsedAmt = Number(parseAmountInput(amountRaw, entryCurrency));
+                        const baseAmt =
+                          convertedPreview != null
+                            ? convertedPreview
+                            : entryCurrency === defaultCurrency && parsedAmt > 0
+                              ? parsedAmt
+                              : 0;
+                        if (baseAmt > 0) {
+                          const quota = Math.round((baseAmt / installmentCount) * 100) / 100;
+                          return `${installmentCount} cuotas de ${formatMoney(quota, defaultCurrency)}/mes · El total se carga al cupo.`;
+                        }
+                        return `Compra diferida a ${installmentCount} cuotas mensuales.`;
+                      })()}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
               <View style={styles.dateCompactRow}>
                 <Pressable
                   style={[
                     styles.dateChip,
-                    { borderColor: theme.border },
-                    occurredAtInput === todayInput && {
-                      borderColor: theme.primary,
-                      backgroundColor: `${theme.primary}20`,
-                    },
+                    { borderColor: occurredAtInput === todayInput ? theme.text : theme.border },
+                    occurredAtInput === todayInput && { backgroundColor: theme.text },
                   ]}
-                  onPress={() => applyPresetDay(0)}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    applyPresetDay(0);
+                  }}
                 >
                   <Text
                     style={[
                       styles.dateChipText,
-                      { color: occurredAtInput === todayInput ? theme.primary : theme.text },
+                      { color: occurredAtInput === todayInput ? theme.background : theme.textMuted },
                     ]}
                   >
                     Hoy
@@ -1252,18 +1507,18 @@ export function QuickAddTransactionModal({
                 <Pressable
                   style={[
                     styles.dateChip,
-                    { borderColor: theme.border },
-                    occurredAtInput === yesterdayInput && {
-                      borderColor: theme.primary,
-                      backgroundColor: `${theme.primary}20`,
-                    },
+                    { borderColor: occurredAtInput === yesterdayInput ? theme.text : theme.border },
+                    occurredAtInput === yesterdayInput && { backgroundColor: theme.text },
                   ]}
-                  onPress={() => applyPresetDay(-1)}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    applyPresetDay(-1);
+                  }}
                 >
                   <Text
                     style={[
                       styles.dateChipText,
-                      { color: occurredAtInput === yesterdayInput ? theme.primary : theme.text },
+                      { color: occurredAtInput === yesterdayInput ? theme.background : theme.textMuted },
                     ]}
                   >
                     Ayer
@@ -1272,6 +1527,7 @@ export function QuickAddTransactionModal({
                 <Pressable
                   style={[styles.datePickerButton, { borderColor: theme.border }]}
                   onPress={() => {
+                    Keyboard.dismiss();
                     setCalendarMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
                     setShowCalendar(true);
                   }}
@@ -1296,12 +1552,12 @@ export function QuickAddTransactionModal({
                       key={option.label}
                       style={[
                         styles.chip,
-                        { borderColor: theme.border },
-                        active && { borderColor: theme.primary, backgroundColor: `${theme.primary}20` },
+                        { borderColor: active ? theme.text : theme.border },
+                        active && { backgroundColor: theme.text },
                       ]}
                       onPress={() => setRecurringRule(option.id)}
                     >
-                      <Text style={[styles.chipLabel, { color: active ? theme.primary : theme.text }]}>{option.label}</Text>
+                      <Text style={[styles.chipLabel, { color: active ? theme.background : theme.textMuted }]}>{option.label}</Text>
                     </Pressable>
                   );
                 })}
@@ -1339,7 +1595,7 @@ export function QuickAddTransactionModal({
                   style={[styles.key, { backgroundColor: theme.card, borderColor: theme.border }]}
                   onPress={() => appendKey(item)}
                 >
-                  <Text style={[styles.keyLabel, { color: theme.text }]}>{item}</Text>
+                  <Text style={[styles.keyLabel, tabularNums, { color: theme.text }]}>{item}</Text>
                 </Pressable>
               ))}
               <Pressable
@@ -1354,8 +1610,11 @@ export function QuickAddTransactionModal({
               >
                 <Text style={[styles.keyLabel, { color: theme.textMuted }]}>⌫</Text>
               </Pressable>
-              <Pressable style={[styles.key, { backgroundColor: theme.primary, borderColor: theme.primary }]} onPress={submit}>
-                <Text style={[styles.keyLabel, { color: '#fff' }]}>OK</Text>
+              <Pressable
+                style={[styles.key, { backgroundColor: theme.text, borderColor: theme.text }]}
+                onPress={submit}
+              >
+                <Text style={[styles.keyLabel, { color: theme.background }]}>OK</Text>
               </Pressable>
           </Animated.View>
           ) : null}
@@ -2004,5 +2263,30 @@ const styles = StyleSheet.create({
   primaryButtonText: {
     color: '#fff',
     fontWeight: '700',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  installmentsSection: {
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  installmentPreview: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+    marginBottom: 6,
   },
 });

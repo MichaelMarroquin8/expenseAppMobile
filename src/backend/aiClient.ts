@@ -131,6 +131,55 @@ const mapHttpError = async (provider: AiProviderId, response: Response): Promise
   );
 };
 
+const GEMINI_REPORT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    healthScore: { type: 'INTEGER' },
+    healthLabel: { type: 'STRING' },
+    headline: { type: 'STRING' },
+    summary: { type: 'STRING' },
+    hiddenInsights: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          detail: { type: 'STRING' },
+          tone: { type: 'STRING', enum: ['info', 'success', 'warning', 'danger'] },
+          metric: { type: 'STRING' },
+        },
+        required: ['title', 'detail', 'tone'],
+      },
+    },
+    leaks: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          detail: { type: 'STRING' },
+          tone: { type: 'STRING', enum: ['info', 'success', 'warning', 'danger'] },
+          metric: { type: 'STRING' },
+        },
+        required: ['title', 'detail', 'tone'],
+      },
+    },
+    actions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          detail: { type: 'STRING' },
+          estimatedImpact: { type: 'STRING' },
+        },
+        required: ['title', 'detail'],
+      },
+    },
+  },
+  required: ['healthScore', 'healthLabel', 'headline', 'summary', 'hiddenInsights', 'leaks', 'actions'],
+};
+
 const callProviderRaw = async (
   creds: ResolvedAiCredentials,
   systemPrompt: string,
@@ -155,19 +204,36 @@ const callProviderRaw = async (
         generationConfig: {
           temperature: 0.35,
           maxOutputTokens: options.maxTokens,
-          ...(options.expectJson ? { responseMimeType: 'application/json' } : {}),
+          ...(options.expectJson
+            ? {
+                responseMimeType: 'application/json',
+                responseSchema: GEMINI_REPORT_SCHEMA,
+              }
+            : {}),
         },
       }),
     });
     if (!response.ok) throw await mapHttpError(provider, response);
     const data = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{
+        finishReason?: string;
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
     };
-    const text = data.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? '')
+    const candidate = data.candidates?.[0];
+    const parts = candidate?.content?.parts ?? [];
+    // Excluir bloques internos de razonamiento (`thought: true`) en modelos Gemini 2.5/3.x
+    const answerParts = parts.filter((part) => !part.thought && typeof part.text === 'string');
+    const text = (answerParts.length > 0 ? answerParts : parts)
+      .map((part) => part.text ?? '')
       .join('')
       .trim();
-    if (!text) throw new Error('Gemini devolvió una respuesta vacía.');
+    if (!text) {
+      if (candidate?.finishReason === 'MAX_TOKENS') {
+        throw new Error('Gemini agotó el límite de salida pensando. Intenta de nuevo.');
+      }
+      throw new Error('Gemini devolvió una respuesta vacía.');
+    }
     return text;
   }
 
@@ -348,7 +414,7 @@ export const generateMonthlyAiReport = async (
 
   const raw = await callProviderRaw(creds, SYSTEM_PROMPT_STRUCTURED, userPrompt, {
     expectJson: true,
-    maxTokens: 2000,
+    maxTokens: 8192,
   });
 
   return parseStructuredReport(raw, {
@@ -376,7 +442,7 @@ export const askAiFinancialQuestion = async (
 
   return callProviderRaw(creds, SYSTEM_PROMPT_QA, userPrompt, {
     expectJson: false,
-    maxTokens: 900,
+    maxTokens: 4096,
   });
 };
 
@@ -471,7 +537,7 @@ export const testAiConnection = async (creds: ResolvedAiCredentials): Promise<st
     creds,
     'Responde únicamente con "OK".',
     'Ping de conexión.',
-    { expectJson: false, maxTokens: 128 },
+    { expectJson: false, maxTokens: 512 },
   );
   return reply.slice(0, 40) || 'OK';
 };

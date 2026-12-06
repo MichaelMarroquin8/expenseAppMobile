@@ -63,6 +63,8 @@ export interface Transaction {
   recurringSourceId?: string;
   /** Periodos YYYY-MM-DD que este movimiento ya generó. Evita recrearlos si se borra la copia. */
   generatedPeriods?: string[];
+  /** Número de cuotas en compra con tarjeta de crédito (2..60). Omitido o 1 = contado. */
+  installmentCount?: number;
   source: 'manual' | 'sms' | 'notification';
   detectionId?: string;
   /** Última edición. Si falta, el movimiento es anterior a la fusión entre dispositivos. */
