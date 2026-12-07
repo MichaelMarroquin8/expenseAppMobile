@@ -143,6 +143,9 @@ export function BudgetsScreen() {
         </PremiumCard>
 
         <Text style={[styles.eyebrow, { color: theme.textMuted }]}>PRESUPUESTOS ACTIVOS</Text>
+        <Text style={[styles.autoCarryHint, { color: theme.textMuted }]}>
+          Tus límites se renuevan automáticamente al cambiar de mes.
+        </Text>
         {budgetsThisMonth.length === 0 ? (
           <PremiumCard>
             <Text style={[styles.emptyText, { color: theme.textMuted }]}>
@@ -269,6 +272,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.8,
     marginBottom: 8,
+    marginLeft: 2,
+  },
+  autoCarryHint: {
+    fontSize: 12,
+    marginTop: -4,
+    marginBottom: 10,
     marginLeft: 2,
   },
   categoryRow: { gap: 8, marginBottom: 12 },

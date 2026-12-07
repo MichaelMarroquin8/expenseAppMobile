@@ -1,6 +1,7 @@
 import { monthKey } from '../core/utils/format';
-import { SavingsGoal, Transaction } from './models';
+import { Budget, SavingsGoal, Transaction, TransactionTombstone } from './models';
 import { advanceRecurringDate, recurringDateKey, startOfLocalDay } from './recurring';
+import { entityTombstoneId } from './syncMerge';
 
 const LOOKAHEAD_GUARD = 2000;
 const LOOKBACK_DAYS = 93;
@@ -130,4 +131,57 @@ export const applyMonthlyGoalContributions = (goals: SavingsGoal[], now = new Da
     };
   });
   return changed ? next : goals;
+};
+
+/**
+ * Al iniciar un mes nuevo, copia automáticamente los presupuestos del último mes anterior
+ * que tuvo límites configurados, respetando los que el usuario ya editó o eliminó este mes.
+ */
+export const carryOverMonthlyBudgets = (
+  budgets: Budget[],
+  tombstones: TransactionTombstone[] = [],
+  now = new Date(),
+): Budget[] => {
+  const currentMonth = monthKey(now);
+  let latestPriorMonth: string | null = null;
+
+  for (const item of budgets) {
+    if (item.monthKey < currentMonth) {
+      if (!latestPriorMonth || item.monthKey > latestPriorMonth) {
+        latestPriorMonth = item.monthKey;
+      }
+    }
+  }
+  if (!latestPriorMonth) return budgets;
+
+  const existingThisMonthCategories = new Set(
+    budgets
+      .filter((item) => item.monthKey === currentMonth)
+      .map((item) => item.category.toLowerCase()),
+  );
+  const existingIds = new Set(budgets.map((item) => item.id));
+  const tombstoneIds = new Set(tombstones.map((item) => item.id));
+
+  const created: Budget[] = [];
+  for (const prev of budgets) {
+    if (prev.monthKey !== latestPriorMonth) continue;
+    if (!(prev.limit > 0)) continue;
+    const catKey = prev.category.toLowerCase();
+    if (existingThisMonthCategories.has(catKey)) continue;
+
+    const nextId = `budget_${currentMonth}_${catKey.replace(/\s+/g, '_')}`;
+    if (existingIds.has(nextId)) continue;
+    if (tombstoneIds.has(entityTombstoneId('budget', nextId))) continue;
+
+    existingThisMonthCategories.add(catKey);
+    existingIds.add(nextId);
+    created.push({
+      id: nextId,
+      category: prev.category,
+      limit: prev.limit,
+      monthKey: currentMonth,
+    });
+  }
+
+  return created.length > 0 ? [...budgets, ...created] : budgets;
 };

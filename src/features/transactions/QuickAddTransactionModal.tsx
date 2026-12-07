@@ -188,6 +188,7 @@ export function QuickAddTransactionModal({
   const [type, setType] = useState<MovementType>(initialType);
   const [amountRaw, setAmountRaw] = useState('');
   const [merchant, setMerchant] = useState('');
+  const [note, setNote] = useState('');
   const [category, setCategory] = useState('Comida');
   const [accountId, setAccountId] = useState<string | undefined>(undefined);
   const [destinationAccountId, setDestinationAccountId] = useState<string | undefined>(undefined);
@@ -254,6 +255,7 @@ export function QuickAddTransactionModal({
       setEntryCurrency(entry);
       setAmountRaw(amountToRaw(entryAmount, entry));
       setMerchant(editingTransaction.merchant);
+      setNote(editingTransaction.note ?? '');
       setNewCategory('');
       setCategory(editingTransaction.category);
       setAccountId(editingTransaction.accountId);
@@ -309,6 +311,7 @@ export function QuickAddTransactionModal({
       typeof presetAmount === 'number' && presetAmount > 0 ? amountToRaw(presetAmount, defaultCurrency) : '',
     );
     setMerchant('');
+    setNote('');
     setNewCategory('');
     setCategory(startType === 'income' ? 'Salario' : startType === 'card_payment' ? 'Pago de tarjeta' : 'Comida');
     setAccountId(paired ? presetSource : initialSourceId);
@@ -625,6 +628,7 @@ export function QuickAddTransactionModal({
     const persistedInstallments = isCreditCardExpense
       ? normalizeInstallmentCount(installmentCount)
       : undefined;
+    const normalizedNote = note.trim() ? note.trim().slice(0, 2000) : undefined;
 
     if (editingTransaction) {
       updateTransaction(editingTransaction.id, {
@@ -636,6 +640,7 @@ export function QuickAddTransactionModal({
         exchangeRate: persisted.exchangeRate,
         category: isPairedMovement(type) ? pairedCategory : category,
         merchant: normalizedMerchant,
+        note: normalizedNote,
         accountId: validAccountId,
         destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
         cardId: resolvedCardId,
@@ -660,6 +665,7 @@ export function QuickAddTransactionModal({
       tags: [],
       paymentMethod: resolvedPaymentMethod,
       merchant: normalizedMerchant,
+      note: normalizedNote,
       accountId: validAccountId,
       cardId: resolvedCardId,
       destinationAccountId: isPairedMovement(type) ? destinationAccountId : undefined,
@@ -1263,10 +1269,20 @@ export function QuickAddTransactionModal({
               <Field
                 value={merchant}
                 onChangeText={setMerchant}
-                placeholder={isPairedMovement(type) ? 'Nota' : 'Comercio o descripción'}
+                placeholder={isPairedMovement(type) ? 'Descripción (opcional)' : 'Comercio o descripción'}
                 placeholderTextColor={theme.textMuted}
                 style={[styles.input, { color: theme.text, borderColor: theme.border }]}
               />
+              {!isPairedMovement(type) || note.length > 0 ? (
+                <Field
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder="Nota opcional (ej. factura, detalle…)"
+                  placeholderTextColor={theme.textMuted}
+                  maxLength={500}
+                  style={[styles.input, styles.noteInput, { color: theme.text, borderColor: theme.border }]}
+                />
+              ) : null}
 
               {!isPairedMovement(type) ? (
               <>
@@ -2294,5 +2310,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 2,
     marginBottom: 6,
+  },
+  noteInput: {
+    fontSize: 13.5,
+    paddingVertical: 9,
   },
 });

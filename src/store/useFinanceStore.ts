@@ -33,7 +33,11 @@ import {
 } from '../domain/merchantRules';
 import type { SanitizedFinanceBackup } from '../domain/exportFinance';
 import { entityTombstoneId, isDeletedByTombstone, sanitizeTombstone } from '../domain/syncMerge';
-import { applyMonthlyGoalContributions, catchUpRecurring } from '../domain/automations';
+import {
+  applyMonthlyGoalContributions,
+  carryOverMonthlyBudgets,
+  catchUpRecurring,
+} from '../domain/automations';
 import { skipMissedPeriodsBefore } from '../domain/recurring';
 import {
   absorbLegacyPositions,
@@ -516,10 +520,12 @@ export const useFinanceStore = create<FinanceState>()(
             accounts = applyAccountMovement(accounts, tx, 'apply');
           }
           const goals = applyMonthlyGoalContributions(state.goals);
+          const budgets = carryOverMonthlyBudgets(state.budgets, state.transactionTombstones);
           if (
             recurring.created.length === 0 &&
             recurring.transactions === state.transactions &&
-            goals === state.goals
+            goals === state.goals &&
+            budgets === state.budgets
           ) {
             return state;
           }
@@ -527,6 +533,7 @@ export const useFinanceStore = create<FinanceState>()(
             transactions: recurring.transactions,
             accounts,
             goals,
+            budgets,
             smsDetections: reconcileDetections(state.smsDetections, recurring.transactions),
           };
         }),
