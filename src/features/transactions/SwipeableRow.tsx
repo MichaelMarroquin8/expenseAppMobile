@@ -16,6 +16,7 @@ const ACTIONS_WIDTH = ACTION_WIDTH * 2;
 interface SwipeableRowProps {
   children: React.ReactNode;
   backgroundColor: string;
+  showDivider?: boolean;
   onPress: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -27,6 +28,7 @@ const clamp = (value: number) => Math.min(0, Math.max(-ACTIONS_WIDTH, value));
 export function SwipeableRow({
   children,
   backgroundColor,
+  showDivider = true,
   onPress,
   onEdit,
   onDelete,
@@ -97,7 +99,7 @@ export function SwipeableRow({
   };
 
   return (
-    <View style={styles.host}>
+    <View style={styles.host} collapsable={false}>
       <View style={[styles.actions, { backgroundColor }]}>
         <Pressable
           accessibilityRole="button"
@@ -125,13 +127,17 @@ export function SwipeableRow({
         </Pressable>
       </View>
       <Animated.View
+        collapsable={false}
         style={[styles.front, { backgroundColor, transform: [{ translateX }] }]}
         {...pan.panHandlers}
       >
         <Pressable
           android_ripple={null}
           onPress={handlePress}
-          style={[styles.frontPress, { borderBottomColor: theme.border }]}
+          style={[
+            styles.frontPress,
+            showDivider && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+          ]}
         >
           {children}
         </Pressable>
@@ -143,7 +149,6 @@ export function SwipeableRow({
 const styles = StyleSheet.create({
   host: {
     overflow: 'hidden',
-    marginHorizontal: -16,
   },
   actions: {
     position: 'absolute',
@@ -171,6 +176,5 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });

@@ -121,6 +121,7 @@ const TransactionRow = memo(function TransactionRow({
     >
       <SwipeableRow
         backgroundColor={theme.card}
+        showDivider={!isLast}
         onOpened={onRowOpened}
         onPress={() => onPress(tx)}
         onEdit={() => onEdit(tx)}
@@ -601,7 +602,7 @@ export function TransactionsScreen() {
         initialNumToRender={16}
         maxToRenderPerBatch={12}
         windowSize={7}
-        removeClippedSubviews
+        removeClippedSubviews={false}
         contentContainerStyle={[
           styles.container,
           { paddingBottom: Math.max(insets.bottom + 88, 100) },
@@ -801,7 +802,6 @@ const styles = StyleSheet.create({
   sectionRowWrap: {
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    paddingHorizontal: 16,
     overflow: 'hidden',
   },
   sectionRowFirst: {
