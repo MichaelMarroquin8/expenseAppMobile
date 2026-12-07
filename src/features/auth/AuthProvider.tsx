@@ -36,11 +36,13 @@ import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
 import {
   filterOutDeletedEntities,
+  mergeBalancesHidden,
   mergeBudgets,
   mergeSmsDetections,
   reconcileSharedLedger,
   sanitizeTombstone,
 } from '../../domain/syncMerge';
+import { mergeSyncedShortCodes } from '../../domain/bankSources';
 import { useFinanceStore } from '../../store/useFinanceStore';
 
 export type CloudSyncStatus = 'unknown' | 'checking' | 'synced' | 'out-of-sync' | 'error';
@@ -337,17 +339,31 @@ const buildMergedState = (
         ledger.transactions,
       ),
     ),
-    settings: {
-      ...current.settings,
-      ...(cloud?.settings ?? {}),
-      balancesHidden:
-        typeof cloud?.settings?.balancesHidden === 'boolean'
-          ? cloud.settings.balancesHidden
-          : current.settings.balancesHidden,
-      // El bloqueo por PIN/biometría pertenece exclusivamente a este dispositivo (SecureStore).
-      appLockEnabled: current.settings.appLockEnabled,
-      appLockBiometric: current.settings.appLockBiometric,
-    },
+    settings: (() => {
+      const shortCodes = mergeSyncedShortCodes(
+        current.settings.bankSmsShortCodes,
+        current.settings.bankSmsShortCodesUpdatedAt,
+        cloud?.settings?.bankSmsShortCodes,
+        cloud?.settings?.bankSmsShortCodesUpdatedAt,
+      );
+      const visibility = mergeBalancesHidden(
+        current.settings.balancesHidden,
+        current.settings.balancesHiddenUpdatedAt,
+        cloud?.settings?.balancesHidden,
+        cloud?.settings?.balancesHiddenUpdatedAt,
+      );
+      return {
+        ...current.settings,
+        ...(cloud?.settings ?? {}),
+        bankSmsShortCodes: shortCodes.codes,
+        bankSmsShortCodesUpdatedAt: shortCodes.updatedAt,
+        balancesHidden: visibility.hidden,
+        balancesHiddenUpdatedAt: visibility.updatedAt,
+        // El bloqueo por PIN/biometría pertenece exclusivamente a este dispositivo (SecureStore).
+        appLockEnabled: current.settings.appLockEnabled,
+        appLockBiometric: current.settings.appLockBiometric,
+      };
+    })(),
   };
 };
 

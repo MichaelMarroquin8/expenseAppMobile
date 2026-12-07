@@ -1264,6 +1264,17 @@ export const useFinanceStore = create<FinanceState>()(
             }
             if (!partial.notificationPackages) next.notificationPackages = resolved.packages;
           }
+          const previousCodes = state.settings.bankSmsShortCodes.join('\u0000');
+          const nextCodes = next.bankSmsShortCodes.join('\u0000');
+          if (previousCodes !== nextCodes) {
+            next.bankSmsShortCodesUpdatedAt = new Date().toISOString();
+          }
+          if (
+            typeof partial.balancesHidden === 'boolean' &&
+            partial.balancesHidden !== state.settings.balancesHidden
+          ) {
+            next.balancesHiddenUpdatedAt = new Date().toISOString();
+          }
           return { settings: next };
         }),
       recordNetWorthSnapshot: (snapshot) =>
@@ -1421,6 +1432,11 @@ export const useFinanceStore = create<FinanceState>()(
             currentState.settings.remindersEnabled,
           ),
           balancesHidden: coerceBoolean(persistedSettings.balancesHidden, false),
+          balancesHiddenUpdatedAt:
+            typeof persistedSettings.balancesHiddenUpdatedAt === 'string' &&
+            Number.isFinite(Date.parse(persistedSettings.balancesHiddenUpdatedAt))
+              ? persistedSettings.balancesHiddenUpdatedAt
+              : undefined,
           enabledBankSourceIds: resolved.enabledIds,
           bankSmsShortCodes:
             Array.isArray(persistedSettings.bankSmsShortCodes) &&
@@ -1429,6 +1445,11 @@ export const useFinanceStore = create<FinanceState>()(
               : resolved.shortCodes.length > 0
                 ? resolved.shortCodes
                 : [...DEFAULT_BANK_SMS_SHORT_CODES],
+          bankSmsShortCodesUpdatedAt:
+            typeof persistedSettings.bankSmsShortCodesUpdatedAt === 'string' &&
+            Number.isFinite(Date.parse(persistedSettings.bankSmsShortCodesUpdatedAt))
+              ? persistedSettings.bankSmsShortCodesUpdatedAt
+              : undefined,
           notificationPackages: mergeWatchedPackages(
             resolved.enabledIds,
             persistedSettings.notificationPackages,

@@ -231,10 +231,14 @@ export interface AppSettings {
   remindersEnabled: boolean;
   /** Oculta el patrimonio del inicio. El ojo de esa tarjeta lo alterna. */
   balancesHidden: boolean;
+  /** Última vez que se tocó el ojo. Evita que una nube vieja vuelva a ocultar los saldos. */
+  balancesHiddenUpdatedAt?: string;
   /** IDs de presets en bankSources (wallet, bancolombia, nu, …). */
   enabledBankSourceIds: string[];
   /** Short codes / remitentes SMS activos (derivados + editables). */
   bankSmsShortCodes: string[];
+  /** Última edición de la lista de códigos cortos. Sirve para no perder altas al sincronizar. */
+  bankSmsShortCodesUpdatedAt?: string;
   /** Paquetes Android de notificaciones a escuchar. */
   notificationPackages: string[];
   /** Guarda rechazos del filtro de pagos (solo Android nativo). */

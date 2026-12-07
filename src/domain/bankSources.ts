@@ -86,6 +86,62 @@ export const normalizeShortCode = (raw: string): string =>
  * Códigos cortos SMS a escuchar: los de los bancos activos más los códigos
  * personalizados que el usuario agregó manualmente (no los borra al activar/desactivar otro banco).
  */
+const cleanShortCodes = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const codes: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const code = normalizeShortCode(item);
+    if (code.length < 2 || code.length > 40 || codes.includes(code)) continue;
+    codes.push(code);
+  }
+  return codes;
+};
+
+const shortCodeTime = (iso?: string): number => {
+  if (!iso) return 0;
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? time : 0;
+};
+
+/**
+ * Fusiona los códigos cortos del teléfono y de la nube.
+ * Si alguno tiene fecha de edición, gana la lista más nueva (así un borrado también se respeta).
+ * Si ninguno la tiene, se conservan los códigos de ambos lados para no perder uno recién agregado.
+ */
+export const mergeSyncedShortCodes = (
+  localCodes: unknown,
+  localUpdatedAt: string | undefined,
+  cloudCodes: unknown,
+  cloudUpdatedAt: string | undefined,
+): { codes: string[]; updatedAt?: string } => {
+  const local = cleanShortCodes(localCodes);
+  const cloud = cleanShortCodes(cloudCodes);
+  const localTime = shortCodeTime(localUpdatedAt);
+  const cloudTime = shortCodeTime(cloudUpdatedAt);
+
+  if (localTime !== cloudTime) {
+    const useLocal = localTime > cloudTime;
+    const chosen = useLocal ? local : cloud;
+    const fallback = useLocal ? cloud : local;
+    if (chosen.length === 0) {
+      return { codes: fallback, updatedAt: useLocal ? cloudUpdatedAt : localUpdatedAt };
+    }
+    return { codes: chosen, updatedAt: useLocal ? localUpdatedAt : cloudUpdatedAt };
+  }
+
+  if (localTime > 0) {
+    return { codes: local.length > 0 ? local : cloud, updatedAt: localUpdatedAt };
+  }
+
+  const codes = [...new Set([...cloud, ...local])];
+  return { codes };
+};
+
+/**
+ * Códigos cortos SMS a escuchar: los de los bancos activos más los códigos
+ * personalizados que el usuario agregó manualmente (no los borra al activar/desactivar otro banco).
+ */
 export const mergeWatchedShortCodes = (
   enabledIds: string[] | undefined,
   persistedShortCodes: unknown,

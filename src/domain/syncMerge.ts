@@ -11,6 +11,25 @@ const timeOf = (iso?: string): number => {
   return Number.isFinite(time) ? time : 0;
 };
 
+/**
+ * El ojo de ocultar saldos. Gana el lado con `updatedAt` más nuevo.
+ * Si ninguno tiene marca, se queda el valor del teléfono: la nube guardaba "oculto"
+ * y lo volvía a aplicar encima de un ojo que el usuario había dejado abierto.
+ */
+export const mergeBalancesHidden = (
+  localHidden: boolean,
+  localUpdatedAt: string | undefined,
+  cloudHidden: boolean | undefined,
+  cloudUpdatedAt: string | undefined,
+): { hidden: boolean; updatedAt?: string } => {
+  const remoteHidden = typeof cloudHidden === 'boolean' ? cloudHidden : localHidden;
+  const localTime = timeOf(localUpdatedAt);
+  const cloudTime = timeOf(cloudUpdatedAt);
+  if (localTime === 0 && cloudTime === 0) return { hidden: localHidden };
+  if (localTime >= cloudTime) return { hidden: localHidden, updatedAt: localUpdatedAt };
+  return { hidden: remoteHidden, updatedAt: cloudUpdatedAt };
+};
+
 export const sanitizeTombstone = (raw: unknown): TransactionTombstone | null => {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Partial<TransactionTombstone>;

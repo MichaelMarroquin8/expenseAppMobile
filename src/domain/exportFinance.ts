@@ -92,8 +92,10 @@ export type PortableSettingsPatch = Partial<
     | 'colorScheme'
     | 'remindersEnabled'
     | 'balancesHidden'
+    | 'balancesHiddenUpdatedAt'
     | 'enabledBankSourceIds'
     | 'bankSmsShortCodes'
+    | 'bankSmsShortCodesUpdatedAt'
     | 'notificationPackages'
   >
 >;
@@ -329,6 +331,10 @@ const sanitizePortableSettings = (raw: unknown): PortableSettingsPatch => {
   }
   if (typeof raw.remindersEnabled === 'boolean') patch.remindersEnabled = raw.remindersEnabled;
   if (typeof raw.balancesHidden === 'boolean') patch.balancesHidden = raw.balancesHidden;
+  const balancesHiddenUpdatedAt = safeStr(raw.balancesHiddenUpdatedAt, 40);
+  if (balancesHiddenUpdatedAt && Number.isFinite(Date.parse(balancesHiddenUpdatedAt))) {
+    patch.balancesHiddenUpdatedAt = balancesHiddenUpdatedAt;
+  }
   if (Array.isArray(raw.enabledBankSourceIds)) {
     const ids = raw.enabledBankSourceIds.filter((v): v is string => typeof v === 'string' && v.length <= 40);
     if (ids.length > 0) patch.enabledBankSourceIds = ids;
@@ -337,6 +343,10 @@ const sanitizePortableSettings = (raw: unknown): PortableSettingsPatch => {
     patch.bankSmsShortCodes = raw.bankSmsShortCodes.filter(
       (v): v is string => typeof v === 'string' && v.length <= 40,
     );
+  }
+  const shortCodesUpdatedAt = safeStr(raw.bankSmsShortCodesUpdatedAt, 40);
+  if (shortCodesUpdatedAt && Number.isFinite(Date.parse(shortCodesUpdatedAt))) {
+    patch.bankSmsShortCodesUpdatedAt = shortCodesUpdatedAt;
   }
   if (Array.isArray(raw.notificationPackages)) {
     patch.notificationPackages = raw.notificationPackages.filter(
