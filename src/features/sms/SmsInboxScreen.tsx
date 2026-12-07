@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -9,11 +8,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { AccountPickerList, resolveAccountDisplayLast4 } from '../../components/AccountPickerList';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
-import { Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
+import { Field, PremiumCard, Screen, SectionTitle, SheetHandle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
 import {
@@ -171,7 +171,7 @@ export function SmsInboxScreen() {
     const normalized = manualMessage.trim();
     if (!normalized) return;
     if (!isTransactionalSms(normalized)) {
-      Alert.alert(
+      showAppAlert(
         'No parece un movimiento',
         'Ese texto no contiene un pago, compra, retiro o transferencia con monto válido.',
       );
@@ -615,7 +615,7 @@ export function SmsInboxScreen() {
                       },
                       state.settings.currency,
                     );
-                    if (message) Alert.alert('Presupuesto', message);
+                    if (message) showAppAlert('Presupuesto', message);
                   }}
                 >
                   <Text style={[styles.primaryActionText, { color: theme.background }]}>
@@ -735,7 +735,8 @@ export function SmsInboxScreen() {
       <Modal
         visible={Boolean(picker && activePickerDetection)}
         transparent
-        animationType="fade"
+        statusBarTranslucent
+        animationType="slide"
         onRequestClose={closePicker}
       >
         <View style={styles.sheetBackdrop}>
@@ -744,12 +745,13 @@ export function SmsInboxScreen() {
             style={[
               styles.sheetCard,
               {
-                backgroundColor: theme.surface,
+                backgroundColor: theme.card,
                 borderColor: theme.border,
                 paddingBottom: Math.max(insets.bottom + 14, 20),
               },
             ]}
           >
+            <SheetHandle />
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: theme.text }]}>
                 {picker?.kind === 'category' ? 'Elegir categoría' : 'Elegir cuenta'}

@@ -10,6 +10,7 @@ import { MainNavigator } from './navigation/MainNavigator';
 import { AppThemeProvider, useAppTheme } from '../core/theme/ThemeProvider';
 import { CaptureBridgeProvider } from '../features/sms/CaptureBridgeProvider';
 import { AppLockGate } from '../features/lock/AppLockGate';
+import { AppAlertHost } from '../components/AppAlertHost';
 import { useFinanceReminders } from '../features/reminders/useFinanceReminders';
 import { useWidgetSync } from '../features/widget/useWidgetSync';
 import { useInitWidgetDeepLinks } from '../features/widget/widgetDeepLink';
@@ -75,6 +76,7 @@ function RootSwitch() {
       ) : (
         <AppLockGate>{onboardingDone ? <MainNavigator /> : <OnboardingScreen />}</AppLockGate>
       )}
+      <AppAlertHost />
       <StatusBar style={booting || activeMode === 'dark' ? 'light' : 'dark'} />
     </View>
   );

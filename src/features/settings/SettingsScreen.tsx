@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import React, { useCallback, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
-import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
+import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle, SheetHandle } from '../../components/ui';
 import { findCurrency, formatCurrencyLabel } from '../../core/constants/currencies';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
@@ -21,9 +22,16 @@ import {
   parseAndValidateBackup,
   transactionsToCsv,
 } from '../../domain/exportFinance';
+import { buildScheduledReminderPlan } from '../../domain/reminderSchedule';
 import { AuthForm } from '../auth/AuthScreen';
 import { useAuth } from '../auth/AuthProvider';
 import { type AiConfigState, getAiProviderMeta, loadAiConfig } from '../ai/aiConfigStore';
+import {
+  getReminderPermissionStatus,
+  type ReminderPermissionState,
+  requestReminderPermission,
+  sendTestReminderNotification,
+} from '../reminders/scheduleFinanceReminders';
 import { clearNativeRejectionLog } from '../sms/androidNotificationAuto';
 import { useCaptureBridge } from '../sms/CaptureBridgeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
@@ -56,9 +64,14 @@ export function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useAppNavigation();
   const { user, isConfigured, signOutCurrent, syncStatus, syncError, lastSyncedAt, checkAndSync } = useAuth();
-  const { settings, updateSettings, restoreFromBackup } = useFinanceStore(
+  const { settings, cards, accounts, goals, transactions, budgets, updateSettings, restoreFromBackup } = useFinanceStore(
     useShallow((state) => ({
       settings: state.settings,
+      cards: state.cards,
+      accounts: state.accounts,
+      goals: state.goals,
+      transactions: state.transactions,
+      budgets: state.budgets,
       updateSettings: state.updateSettings,
       restoreFromBackup: state.restoreFromBackup,
     })),
@@ -72,6 +85,8 @@ export function SettingsScreen() {
   const [importResult, setImportResult] = useState<BackupParseResult | null>(null);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
   const [aiConfig, setAiConfig] = useState<AiConfigState | null>(null);
+  const [reminderPerm, setReminderPerm] = useState<ReminderPermissionState>('undetermined');
+  const [testingReminder, setTestingReminder] = useState(false);
   const [newShortCode, setNewShortCode] = useState('');
   const [shortCodeError, setShortCodeError] = useState<string | null>(null);
 
@@ -98,7 +113,7 @@ export function SettingsScreen() {
   const handleRemoveShortCode = (target: string) => {
     const next = settings.bankSmsShortCodes.filter((code) => code !== target);
     if (next.length === 0) {
-      Alert.alert(
+      showAppAlert(
         'Mínimo un código',
         'Mantén al menos un remitente SMS activo o usa "Restaurar predeterminados".',
       );
@@ -120,11 +135,57 @@ export function SettingsScreen() {
       void loadAiConfig().then((loaded) => {
         if (active) setAiConfig(loaded);
       });
+      void getReminderPermissionStatus().then((status) => {
+        if (active) setReminderPerm(status);
+      });
       return () => {
         active = false;
       };
     }, []),
   );
+
+  const scheduledReminders = useMemo(
+    () =>
+      buildScheduledReminderPlan({
+        enabled: settings.remindersEnabled,
+        currency: settings.currency,
+        cards,
+        accounts,
+        goals,
+        transactions,
+        budgets,
+      }),
+    [accounts, budgets, cards, goals, settings.currency, settings.remindersEnabled, transactions],
+  );
+
+  const handleEnableReminderPermission = async () => {
+    if (reminderPerm === 'denied') {
+      await Linking.openSettings().catch(() => undefined);
+      return;
+    }
+    const granted = await requestReminderPermission();
+    setReminderPerm(granted ? 'granted' : 'denied');
+  };
+
+  const handleTestReminder = async () => {
+    setTestingReminder(true);
+    try {
+      const ok = await sendTestReminderNotification();
+      setReminderPerm(ok ? 'granted' : await getReminderPermissionStatus());
+      if (!ok) {
+        showAppAlert(
+          'Permiso requerido',
+          'Activa las notificaciones de ExpenseApp en los ajustes de Android para recibir recordatorios.',
+          [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Abrir ajustes', onPress: () => void Linking.openSettings() },
+          ],
+        );
+      }
+    } finally {
+      setTestingReminder(false);
+    }
+  };
 
   const aiStatusLabel = aiConfig
     ? aiConfig.hasKey[aiConfig.provider]
@@ -148,7 +209,7 @@ export function SettingsScreen() {
     const { backup } = importResult;
     restoreFromBackup(backup, mode);
     resetImportModal();
-    Alert.alert(
+    showAppAlert(
       mode === 'merge' ? 'Respaldo combinado' : 'Respaldo restaurado',
       `Se ${mode === 'merge' ? 'combinaron' : 'restauraron'} ${backup.accounts.length} cuentas y ${backup.transactions.length} movimientos.`,
     );
@@ -434,14 +495,93 @@ export function SettingsScreen() {
             <View style={styles.navText}>
               <Text style={[styles.rowTitle, { color: theme.text }]}>Recordatorios</Text>
               <Text style={[styles.note, { color: theme.textMuted }]}>
-                Corte, pago con deuda y meta a las 9:00 a. m.
+                Tarjetas (2d antes), gastos fijos, presupuestos y metas · 9:00 a. m.
               </Text>
             </View>
             <Switch
               value={settings.remindersEnabled}
-              onValueChange={(value) => updateSettings({ remindersEnabled: value })}
+              onValueChange={(value) => {
+                updateSettings({ remindersEnabled: value });
+                if (value) {
+                  void requestReminderPermission().then((granted) =>
+                    setReminderPerm(granted ? 'granted' : 'denied'),
+                  );
+                }
+              }}
             />
           </View>
+
+          {settings.remindersEnabled ? (
+            <View style={[styles.reminderMetaBox, { borderTopColor: theme.border }]}>
+              <View style={styles.reminderStatusRow}>
+                <Text
+                  style={[
+                    styles.note,
+                    tabularNums,
+                    {
+                      color:
+                        reminderPerm === 'denied'
+                          ? theme.warning
+                          : theme.textMuted,
+                      flex: 1,
+                    },
+                  ]}
+                >
+                  {reminderPerm === 'denied'
+                    ? 'Notificaciones bloqueadas en Android'
+                    : reminderPerm === 'unavailable'
+                      ? `${scheduledReminders.length} avisos calculados`
+                      : `${scheduledReminders.length} avisos programados`}
+                </Text>
+
+                {reminderPerm === 'denied' || reminderPerm === 'undetermined' ? (
+                  <Pressable
+                    onPress={() => void handleEnableReminderPermission()}
+                    hitSlop={8}
+                    style={[styles.reminderSmallBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
+                  >
+                    <Text style={[styles.reminderSmallBtnText, { color: theme.text }]}>
+                      {reminderPerm === 'denied' ? 'Ajustes' : 'Permitir'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {reminderPerm !== 'unavailable' ? (
+                  <Pressable
+                    disabled={testingReminder}
+                    onPress={() => void handleTestReminder()}
+                    hitSlop={8}
+                    style={[styles.reminderSmallBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
+                  >
+                    <Text style={[styles.reminderSmallBtnText, { color: theme.text }]}>
+                      {testingReminder ? 'Enviando…' : 'Probar aviso'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {scheduledReminders.length > 0 ? (
+                <View style={styles.reminderPreviewList}>
+                  {scheduledReminders.slice(0, 3).map((item) => {
+                    const dayStr = item.fireAt.toLocaleDateString('es-CO', {
+                      day: 'numeric',
+                      month: 'short',
+                    });
+                    return (
+                      <View key={item.identifier} style={styles.reminderPreviewRow}>
+                        <Text style={[styles.reminderPreviewTitle, { color: theme.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.reminderPreviewDate, tabularNums, { color: theme.textMuted }]}>
+                          {dayStr} · 9:00 a. m.
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </PremiumCard>
 
         <Text style={[styles.groupLabel, { color: theme.textMuted }]}>SEGURIDAD</Text>
@@ -771,7 +911,7 @@ export function SettingsScreen() {
               const state = useFinanceStore.getState();
               const csv = transactionsToCsv(state.transactions, state.accounts);
               void Share.share({ title: 'Movimientos', message: csv }).catch(() => {
-                Alert.alert('Exportar', 'No se pudieron compartir los movimientos.');
+                showAppAlert('Exportar', 'No se pudieron compartir los movimientos.');
               });
             }}
           >
@@ -805,7 +945,7 @@ export function SettingsScreen() {
                 settings: state.settings,
               });
               void Share.share({ title: 'Respaldo ExpenseApp', message: json }).catch(() => {
-                Alert.alert('Exportar', 'No se pudo compartir el respaldo.');
+                showAppAlert('Exportar', 'No se pudo compartir el respaldo.');
               });
             }}
           >
@@ -837,7 +977,8 @@ export function SettingsScreen() {
       <Modal
         visible={importOpen}
         transparent
-        animationType="fade"
+        statusBarTranslucent
+        animationType="slide"
         onRequestClose={resetImportModal}
       >
         <View style={styles.sheetBackdrop}>
@@ -846,12 +987,13 @@ export function SettingsScreen() {
             style={[
               styles.sheetCard,
               {
-                backgroundColor: theme.surface,
+                backgroundColor: theme.card,
                 borderColor: theme.border,
                 paddingBottom: Math.max(insets.bottom + 16, 22),
               },
             ]}
           >
+            <SheetHandle />
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: theme.text }]}>Importar respaldo JSON</Text>
               <Pressable hitSlop={10} onPress={resetImportModal}>
@@ -1302,5 +1444,44 @@ const styles = StyleSheet.create({
   replaceBtnText: {
     fontWeight: '700',
     fontSize: 13,
+  },
+  reminderMetaBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 8,
+  },
+  reminderStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reminderSmallBtn: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  reminderSmallBtnText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  reminderPreviewList: {
+    gap: 5,
+  },
+  reminderPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  reminderPreviewTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  reminderPreviewDate: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
 });

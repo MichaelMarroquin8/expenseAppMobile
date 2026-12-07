@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  Alert,
   Animated,
   BackHandler,
   Easing,
@@ -15,6 +14,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   convertToBase,
@@ -616,7 +616,7 @@ export function QuickAddTransactionModal({
         },
         state.settings.currency,
       );
-      if (message) Alert.alert('Presupuesto', message);
+      if (message) showAppAlert('Presupuesto', message);
     };
 
     const repetition = recurringRule
@@ -1686,9 +1686,15 @@ export function QuickAddTransactionModal({
           </View>
         ) : null}
 
-        <Modal visible={showCalendar} transparent animationType="fade" onRequestClose={() => setShowCalendar(false)}>
+        <Modal
+          visible={showCalendar}
+          transparent
+          statusBarTranslucent
+          animationType="fade"
+          onRequestClose={() => setShowCalendar(false)}
+        >
           <Pressable style={styles.calendarOverlay} onPress={() => setShowCalendar(false)}>
-            <Pressable style={[styles.calendarCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Pressable style={[styles.calendarCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
               <View style={styles.calendarHeader}>
                 <Pressable
                   style={[styles.calendarNavBtn, { borderColor: theme.border }]}
@@ -1742,10 +1748,9 @@ export function QuickAddTransactionModal({
                             key={`${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`}
                             style={[
                               styles.dayCell,
-                              { borderColor: theme.border },
+                              { borderColor: isSelected ? theme.text : theme.border },
                               isSelected && {
-                                backgroundColor: theme.primary,
-                                borderColor: theme.primary,
+                                backgroundColor: theme.text,
                               },
                             ]}
                             onPress={() => {
@@ -1756,7 +1761,8 @@ export function QuickAddTransactionModal({
                             <Text
                               style={[
                                 styles.dayCellText,
-                                { color: isSelected ? '#fff' : theme.text },
+                                tabularNums,
+                                { color: isSelected ? theme.background : theme.text },
                               ]}
                             >
                               {day.getDate()}

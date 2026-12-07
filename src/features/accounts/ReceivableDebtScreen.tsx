@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStackNavigation } from '../../app/navigation/types';
 import { DateField } from '../../components/DateField';
@@ -126,20 +127,20 @@ export function ReceivableDebtScreen() {
     const principal = Number(principalRaw);
     const lentAt = dateInputToIso(lentAtInput);
     if (!personName.trim()) {
-      Alert.alert('Nombre requerido', 'Escribe a quién le prestaste.');
+      showAppAlert('Nombre requerido', 'Escribe a quién le prestaste.');
       return;
     }
     if (!Number.isFinite(principal) || principal <= 0) {
-      Alert.alert('Monto requerido', 'Escribe cuánto le prestaste.');
+      showAppAlert('Monto requerido', 'Escribe cuánto le prestaste.');
       return;
     }
     if (!lentAt) {
-      Alert.alert('Fecha inválida', 'Elige la fecha del préstamo en el calendario.');
+      showAppAlert('Fecha inválida', 'Elige la fecha del préstamo en el calendario.');
       return;
     }
     const alreadyPaid = debt ? debtPaid(debt) : 0;
     if (principal + 0.009 < alreadyPaid) {
-      Alert.alert(
+      showAppAlert(
         'Monto menor que los abonos',
         `Ya te abonaron ${formatMoney(alreadyPaid, currency)}. El préstamo no puede quedar por debajo.`,
       );
@@ -158,7 +159,7 @@ export function ReceivableDebtScreen() {
     upsertReceivableDebt(next);
     const stored = useFinanceStore.getState().receivables.some((item) => item.id === next.id);
     if (!stored) {
-      Alert.alert('No se guardó', 'Revisa el nombre, el monto y que los abonos no superen el préstamo.');
+      showAppAlert('No se guardó', 'Revisa el nombre, el monto y que los abonos no superen el préstamo.');
       return;
     }
     if (!debtId) {
@@ -168,24 +169,24 @@ export function ReceivableDebtScreen() {
 
   const savePayment = () => {
     if (!debt) {
-      Alert.alert('Guarda el préstamo', 'Primero guarda a quién le prestaste. Después puedes anotar abonos.');
+      showAppAlert('Guarda el préstamo', 'Primero guarda a quién le prestaste. Después puedes anotar abonos.');
       return;
     }
     const amount = Number(paymentRaw);
     const occurredAt = dateInputToIso(paymentDate);
     if (!Number.isFinite(amount) || amount <= 0) {
-      Alert.alert('Monto requerido', 'Escribe cuánto te abonó.');
+      showAppAlert('Monto requerido', 'Escribe cuánto te abonó.');
       return;
     }
     if (amount - outstanding > 0.009) {
-      Alert.alert(
+      showAppAlert(
         'Abono mayor al pendiente',
         `Todavía te deben ${formatMoney(outstanding, currency)}.`,
       );
       return;
     }
     if (!occurredAt) {
-      Alert.alert('Fecha inválida', 'Elige la fecha del abono en el calendario.');
+      showAppAlert('Fecha inválida', 'Elige la fecha del abono en el calendario.');
       return;
     }
     addReceivablePayment(debt.id, {

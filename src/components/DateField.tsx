@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '../core/theme/ThemeProvider';
+import { tabularNums } from '../core/theme/tokens';
 import { dateInputToIso, formatCalendarDate } from '../core/utils/format';
 
 const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -52,7 +53,8 @@ export function DateField({
   onChange: (value: string) => void;
   accessibilityLabel: string;
 }) {
-  const { theme } = useAppTheme();
+  const { theme, activeMode } = useAppTheme();
+  const backdropColor = activeMode === 'dark' ? 'rgba(0, 0, 0, 0.74)' : 'rgba(9, 9, 11, 0.48)';
   const selected = parseDateInput(value);
   const [open, setOpen] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1));
@@ -88,15 +90,21 @@ export function DateField({
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
       >
-        <Ionicons name="calendar-outline" size={18} color={theme.primary} />
-        <Text style={[styles.fieldText, { color: theme.text }]}>{label}</Text>
-        <Ionicons name="chevron-down" size={18} color={theme.textMuted} />
+        <Ionicons name="calendar-outline" size={17} color={theme.textMuted} />
+        <Text style={[styles.fieldText, tabularNums, { color: theme.text }]}>{label}</Text>
+        <Ionicons name="chevron-down" size={16} color={theme.textMuted} />
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.overlay} onPress={() => setOpen(false)}>
+      <Modal
+        visible={open}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+      >
+        <Pressable style={[styles.overlay, { backgroundColor: backdropColor }]} onPress={() => setOpen(false)}>
           <Pressable
-            style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+            style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
             onPress={() => undefined}
           >
             <View style={styles.header}>
@@ -163,13 +171,19 @@ export function DateField({
                           }}
                           style={[
                             styles.day,
-                            { borderColor: theme.border },
-                            selectedDay && { backgroundColor: theme.primary, borderColor: theme.primary },
+                            { borderColor: selectedDay ? theme.text : theme.border },
+                            selectedDay && { backgroundColor: theme.text },
                           ]}
                           accessibilityRole="button"
                           accessibilityLabel={formatCalendarDate(dateInputToIso(toDateInput(day)) ?? day.toISOString())}
                         >
-                          <Text style={[styles.dayText, { color: selectedDay ? '#fff' : theme.text }]}>
+                          <Text
+                            style={[
+                              styles.dayText,
+                              tabularNums,
+                              { color: selectedDay ? theme.background : theme.text },
+                            ]}
+                          >
                             {day.getDate()}
                           </Text>
                         </Pressable>
@@ -200,14 +214,21 @@ const styles = StyleSheet.create({
   fieldText: { flex: 1, fontWeight: '700', fontSize: 15 },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.72)',
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: 20,
   },
   card: {
+    width: '100%',
+    maxWidth: 360,
     borderWidth: 1,
-    borderRadius: 20,
-    padding: 12,
+    borderRadius: 22,
+    padding: 16,
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 16,
   },
   header: {
     flexDirection: 'row',

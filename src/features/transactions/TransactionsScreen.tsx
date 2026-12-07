@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
 import { AccountPickerList, resolveAccountDisplayLast4 } from '../../components/AccountPickerList';
-import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle } from '../../components/ui';
+import { ConfirmModal, Field, PremiumCard, Screen, SectionTitle, SheetHandle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums, type Theme } from '../../core/theme/tokens';
 import { formatMoney, formatShortDate, monthKey, monthKeyFromIso } from '../../core/utils/format';
@@ -637,7 +637,8 @@ export function TransactionsScreen() {
       <Modal
         visible={accountFilterOpen}
         transparent
-        animationType="fade"
+        statusBarTranslucent
+        animationType="slide"
         onRequestClose={() => setAccountFilterOpen(false)}
       >
         <View style={styles.sheetBackdrop}>
@@ -646,12 +647,13 @@ export function TransactionsScreen() {
             style={[
               styles.sheetCard,
               {
-                backgroundColor: theme.surface,
+                backgroundColor: theme.card,
                 borderColor: theme.border,
                 paddingBottom: Math.max(insets.bottom + 14, 20),
               },
             ]}
           >
+            <SheetHandle />
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: theme.text }]}>Filtrar por cuenta</Text>
               <Pressable hitSlop={10} onPress={() => setAccountFilterOpen(false)}>

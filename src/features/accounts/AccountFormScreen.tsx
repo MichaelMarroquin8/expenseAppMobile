@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -11,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DateField } from '../../components/DateField';
 import { KeyboardSafeScroll } from '../../components/KeyboardSafeScroll';
@@ -131,12 +131,12 @@ export function AccountFormScreen() {
   const save = useCallback(() => {
     const normalizedName = name.trim() || provider.trim();
     if (!normalizedName) {
-      Alert.alert('Nombre requerido', 'Escribe el nombre de la cuenta, por ejemplo Hapi o Bancolombia.');
+      showAppAlert('Nombre requerido', 'Escribe el nombre de la cuenta, por ejemplo Hapi o Bancolombia.');
       return;
     }
     const bankDigits = last4.replace(/\D/g, '').slice(0, 4);
     if (bankMode && bankDigits.length > 0 && bankDigits.length !== 4) {
-      Alert.alert('Dígitos incompletos', 'Escribe los 4 últimos dígitos de la cuenta o déjalo vacío.');
+      showAppAlert('Dígitos incompletos', 'Escribe los 4 últimos dígitos de la cuenta o déjalo vacío.');
       return;
     }
 
@@ -149,7 +149,7 @@ export function AccountFormScreen() {
           !dateInputToIso(draft.lentAt),
       );
       if (invalidDraft) {
-        Alert.alert('Desglose incompleto', 'Revisa el nombre, el monto y la fecha de cada persona.');
+        showAppAlert('Desglose incompleto', 'Revisa el nombre, el monto y la fecha de cada persona.');
         return;
       }
     }
@@ -222,15 +222,15 @@ export function AccountFormScreen() {
   const addDraft = () => {
     const principal = Number(draftAmount);
     if (!draftPerson.trim()) {
-      Alert.alert('Nombre requerido', 'Escribe a quién le prestaste.');
+      showAppAlert('Nombre requerido', 'Escribe a quién le prestaste.');
       return;
     }
     if (!Number.isFinite(principal) || principal <= 0) {
-      Alert.alert('Monto requerido', 'Escribe cuánto le prestaste.');
+      showAppAlert('Monto requerido', 'Escribe cuánto le prestaste.');
       return;
     }
     if (!dateInputToIso(draftDate)) {
-        Alert.alert('Fecha inválida', 'Elige la fecha del préstamo en el calendario.');
+        showAppAlert('Fecha inválida', 'Elige la fecha del préstamo en el calendario.');
       return;
     }
     setDrafts((current) => [
@@ -604,9 +604,15 @@ export function AccountFormScreen() {
         </PremiumCard>
       </KeyboardSafeScroll>
 
-      <Modal visible={kindPickerOpen} animationType="slide" transparent onRequestClose={() => setKindPickerOpen(false)}>
+      <Modal
+        visible={kindPickerOpen}
+        animationType="slide"
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setKindPickerOpen(false)}
+      >
         <Pressable style={styles.modalBackdrop} onPress={() => setKindPickerOpen(false)}>
-          <View style={[styles.modalSheet, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <View style={[styles.modalSheet, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={[styles.modalHandle, { backgroundColor: theme.border }]} />
             <Text style={[styles.modalTitle, { color: theme.text }]}>Tipo de cuenta</Text>
             <ScrollView>
@@ -621,11 +627,11 @@ export function AccountFormScreen() {
                   style={[
                     styles.modalItem,
                     { borderBottomColor: theme.border },
-                    kind === item && { backgroundColor: `${theme.primary}15` },
+                    kind === item && { backgroundColor: theme.surface },
                   ]}
                 >
                   <Text style={[styles.modalItemText, { color: theme.text }]}>{ACCOUNT_KIND_LABELS[item]}</Text>
-                  {kind === item ? <Ionicons name="checkmark" size={20} color={theme.primary} /> : null}
+                  {kind === item ? <Ionicons name="checkmark" size={18} color={theme.text} /> : null}
                 </Pressable>
               ))}
             </ScrollView>
@@ -637,13 +643,14 @@ export function AccountFormScreen() {
         visible={currencyPickerOpen}
         animationType="slide"
         transparent
+        statusBarTranslucent
         onRequestClose={() => setCurrencyPickerOpen(false)}
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setCurrencyPickerOpen(false)}>
           <View
             style={[
               styles.modalSheet,
-              { backgroundColor: theme.surface, borderColor: theme.border, maxHeight: '70%' },
+              { backgroundColor: theme.card, borderColor: theme.border, maxHeight: '70%' },
             ]}
           >
             <View style={[styles.modalHandle, { backgroundColor: theme.border }]} />

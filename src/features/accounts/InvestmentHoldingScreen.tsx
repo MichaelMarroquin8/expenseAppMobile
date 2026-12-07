@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { RouteProp, useRoute } from '@react-navigation/native';
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { fetchQuote, type MarketQuote } from '../../backend/marketQuotes';
@@ -283,7 +284,7 @@ export function InvestmentHoldingScreen() {
   const loadMarketPrice = async () => {
     const ticker = symbol.trim().toUpperCase();
     if (!ticker) {
-      Alert.alert('Símbolo requerido', 'Escribe el ticker, por ejemplo QQQ, IXG, CSPXCO o NUCO.');
+      showAppAlert('Símbolo requerido', 'Escribe el ticker, por ejemplo QQQ, IXG, CSPXCO o NUCO.');
       return;
     }
     setFetchingPrice(true);
@@ -304,7 +305,7 @@ export function InvestmentHoldingScreen() {
       if (!name.trim()) setName(nextQuote.symbol.toUpperCase());
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al consultar el precio';
-      Alert.alert(
+      showAppAlert(
         'No se pudo actualizar',
         `${message}\n\nSi es de Trii, como CSPXCO o NUCO, elige “Invertí y %” y copia el monto y el porcentaje.`,
       );
@@ -318,11 +319,11 @@ export function InvestmentHoldingScreen() {
     const ticker = symbol.trim().toUpperCase();
     const quantity = quantityFromRaw(quantityRaw);
     if (!ticker) {
-      Alert.alert('Símbolo requerido', 'Escribe el ticker tal como sale en la app.');
+      showAppAlert('Símbolo requerido', 'Escribe el ticker tal como sale en la app.');
       return;
     }
     if (!(quantity > 0)) {
-      Alert.alert(
+      showAppAlert(
         'Cantidad requerida',
         'En Trii son acciones enteras, por ejemplo 2 o 6. En Hapi es el decimal de abajo del símbolo, por ejemplo 0,51179.',
       );
@@ -335,11 +336,11 @@ export function InvestmentHoldingScreen() {
         item.symbol.toUpperCase() === ticker,
     );
     if (duplicate) {
-      Alert.alert('Esa acción ya está', `${ticker} ya está en ${account.name}. Ábrela para cambiar el valor.`);
+      showAppAlert('Esa acción ya está', `${ticker} ya está en ${account.name}. Ábrela para cambiar el valor.`);
       return;
     }
     if (draft.errorTitle && draft.errorMessage) {
-      Alert.alert(draft.errorTitle, draft.errorMessage);
+      showAppAlert(draft.errorTitle, draft.errorMessage);
       return;
     }
 
@@ -366,7 +367,7 @@ export function InvestmentHoldingScreen() {
     upsertHolding(next);
     const stored = useFinanceStore.getState().holdings.some((item) => item.id === next.id);
     if (!stored) {
-      Alert.alert('No se guardó', 'Revisa el símbolo y que la cantidad sea mayor que cero.');
+      showAppAlert('No se guardó', 'Revisa el símbolo y que la cantidad sea mayor que cero.');
       return;
     }
     navigation.goBack();

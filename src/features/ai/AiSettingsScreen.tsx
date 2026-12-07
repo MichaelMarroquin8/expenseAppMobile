@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppNavigation } from '../../app/navigation/types';
 import { fetchAvailableModels, testAiConnection } from '../../backend/aiClient';
@@ -82,12 +83,12 @@ export function AiSettingsScreen() {
       });
       setConfig(next);
       await syncProviderFields(selectedProvider, next);
-      Alert.alert(
+      showAppAlert(
         'Configuración guardada',
         `Proveedor activo: ${providerMeta.label} (${modelInput.trim() || providerMeta.defaultModel}).`,
       );
     } catch {
-      Alert.alert('Error', 'No se pudo guardar la configuración en el almacén seguro.');
+      showAppAlert('Error', 'No se pudo guardar la configuración en el almacén seguro.');
     } finally {
       setSaving(false);
     }
@@ -193,7 +194,7 @@ export function AiSettingsScreen() {
       setConfig(next);
       await syncProviderFields(selectedProvider, next);
     } catch {
-      Alert.alert('Error', 'No se pudo eliminar la clave.');
+      showAppAlert('Error', 'No se pudo eliminar la clave.');
     }
   };
 

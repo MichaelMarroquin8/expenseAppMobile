@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Field } from '../../components/ui';
+import { Field, SheetHandle } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { tabularNums } from '../../core/theme/tokens';
 import {
@@ -160,6 +160,7 @@ export function SplitExpenseModal({ open, transaction, onClose }: SplitExpenseMo
             },
           ]}
         >
+          <SheetHandle />
           <View style={styles.sheetHeader}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.sheetTitle, { color: theme.text }]}>Dividir gasto</Text>
@@ -396,13 +397,13 @@ const styles = StyleSheet.create({
   },
   dismissArea: { flex: 1 },
   sheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderTopWidth: 1,
     borderLeftWidth: 1,
     borderRightWidth: 1,
     paddingHorizontal: 18,
-    paddingTop: 16,
+    paddingTop: 4,
     maxHeight: '86%',
   },
   sheetHeader: {

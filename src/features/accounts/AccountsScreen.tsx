@@ -2,13 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppNavigation } from '../../app/navigation/types';
@@ -159,15 +159,15 @@ export function AccountsScreen() {
       const { ok, failed } = await fetchQuotes(quotedSymbols);
       if (ok.length > 0) applyMarketQuotes(ok);
       if (failed.length > 0) {
-        Alert.alert(
+        showAppAlert(
           'Precios parcialmente actualizados',
           `Se actualizaron ${ok.length}. Fallaron: ${failed.map((item) => item.symbol).join(', ')}`,
         );
       } else {
-        Alert.alert('Listo', `Se actualizaron ${ok.length} precio(s) de mercado.`);
+        showAppAlert('Listo', `Se actualizaron ${ok.length} precio(s) de mercado.`);
       }
     } catch (error) {
-      Alert.alert(
+      showAppAlert(
         'Error',
         error instanceof Error ? error.message : 'No se pudieron actualizar los precios',
       );

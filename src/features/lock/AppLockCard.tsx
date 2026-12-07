@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { PremiumCard } from '../../components/ui';
 import { useAppTheme } from '../../core/theme/ThemeProvider';
 import { useFinanceStore } from '../../store/useFinanceStore';
@@ -51,7 +52,7 @@ export function AppLockCard() {
       resetModal();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No se pudo guardar el PIN en el almacén seguro.';
-      Alert.alert('Error de seguridad', message);
+      showAppAlert('Error de seguridad', message);
     }
   };
 
@@ -74,7 +75,7 @@ export function AppLockCard() {
           updateSettings({ appLockEnabled: false, appLockBiometric: false });
           resetModal();
         } catch {
-          Alert.alert('Error', 'No se pudo desactivar el bloqueo.');
+          showAppAlert('Error', 'No se pudo desactivar el bloqueo.');
         }
         return;
       }
@@ -118,7 +119,7 @@ export function AppLockCard() {
         setStep('create');
       }
     } catch {
-      Alert.alert('Error de seguridad', 'No fue posible activar el bloqueo seguro.');
+      showAppAlert('Error de seguridad', 'No fue posible activar el bloqueo seguro.');
     }
   };
 
@@ -127,7 +128,7 @@ export function AppLockCard() {
       await setLockConfig({ enabled, biometric: value });
       updateSettings({ appLockBiometric: value });
     } catch {
-      Alert.alert('Error de seguridad', 'No se pudo actualizar la preferencia biométrica.');
+      showAppAlert('Error de seguridad', 'No se pudo actualizar la preferencia biométrica.');
     }
   };
 

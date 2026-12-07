@@ -1,22 +1,23 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { formatMoney } from '../../core/utils/format';
-import { cardDebt } from '../../domain/cardLedger';
-import type { FinanceAccount, PaymentCard, SavingsGoal } from '../../domain/models';
+import type { Budget, FinanceAccount, PaymentCard, SavingsGoal, Transaction } from '../../domain/models';
+import {
+  buildScheduledReminderPlan,
+  detectBudgetThresholdAlerts,
+  REMINDER_PREFIX,
+  type ScheduledReminderItem,
+} from '../../domain/reminderSchedule';
 
 const CHANNEL_ID = 'finance-reminders';
-const PREFIX = 'fin-';
+const BUDGET_ALERTS_STORAGE_KEY = 'expenseapp.budgetAlertsSent.v1';
 
 let handlerConfigured = false;
 let scheduleChain: Promise<void> = Promise.resolve();
 let lastAppliedFingerprint: string | null = null;
+let budgetCheckInFlight = false;
 
-interface ReminderEntry {
-  identifier: string;
-  day: number;
-  title: string;
-  body: string;
-}
+export type ReminderPermissionState = 'granted' | 'denied' | 'undetermined' | 'unavailable';
 
 const ensureHandler = (): void => {
   if (handlerConfigured || Platform.OS === 'web') return;
@@ -24,7 +25,7 @@ const ensureHandler = (): void => {
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: false,
+      shouldPlaySound: true,
       shouldSetBadge: false,
     }),
   });
@@ -34,11 +35,24 @@ const ensureHandler = (): void => {
 const ensureChannel = async (): Promise<void> => {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-    name: 'Recordatorios',
+    name: 'Recordatorios financieros',
+    description: 'Pagos de tarjetas, gastos fijos, presupuestos y metas',
     importance: Notifications.AndroidImportance.HIGH,
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
-    vibrationPattern: [0, 180],
+    vibrationPattern: [0, 200, 100, 200],
   });
+};
+
+export const getReminderPermissionStatus = async (): Promise<ReminderPermissionState> => {
+  if (Platform.OS === 'web') return 'unavailable';
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.granted) return 'granted';
+    if (current.canAskAgain === false || current.status === 'denied') return 'denied';
+    return 'undetermined';
+  } catch {
+    return 'unavailable';
+  }
 };
 
 export const requestReminderPermission = async (): Promise<boolean> => {
@@ -54,26 +68,24 @@ const cancelOurs = async (): Promise<void> => {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     scheduled
-      .filter((item) => item.identifier.startsWith(PREFIX))
+      .filter((item) => item.identifier.startsWith(REMINDER_PREFIX))
       .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)),
   );
 };
 
-const scheduleMonthly = async (entry: ReminderEntry): Promise<void> => {
-  if (entry.day < 1 || entry.day > 31) return;
+const scheduleExactDate = async (entry: ScheduledReminderItem): Promise<void> => {
+  if (entry.fireAt.getTime() <= Date.now()) return;
   await Notifications.scheduleNotificationAsync({
     identifier: entry.identifier,
     content: {
       title: entry.title,
       body: entry.body,
-      sound: false,
+      sound: 'default',
     },
     trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.MONTHLY,
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: entry.fireAt,
       channelId: CHANNEL_ID,
-      day: entry.day,
-      hour: 9,
-      minute: 0,
     },
   });
 };
@@ -84,61 +96,26 @@ export interface ReminderRefreshInput {
   cards: PaymentCard[];
   accounts: FinanceAccount[];
   goals: SavingsGoal[];
+  transactions: Transaction[];
+  budgets?: Budget[];
 }
 
-const buildReminderPlan = (input: ReminderRefreshInput): ReminderEntry[] => {
-  if (!input.enabled) return [];
-  const entries: ReminderEntry[] = [];
-
-  for (const card of input.cards) {
-    if (card.cardType !== 'credit') continue;
-    if (typeof card.statementDay === 'number') {
-      entries.push({
-        identifier: `${PREFIX}statement-${card.id}`,
-        day: card.statementDay,
-        title: `Corte de ${card.alias}`,
-        body: 'Hoy corta esta tarjeta. Las compras nuevas entran al siguiente periodo.',
-      });
-    }
-    if (typeof card.dueDay === 'number') {
-      const debt = cardDebt(card, input.accounts);
-      if (debt > 0) {
-        entries.push({
-          identifier: `${PREFIX}due-${card.id}`,
-          day: card.dueDay,
-          title: `Pago de ${card.alias}`,
-          body: `Hoy se paga. La deuda es ${formatMoney(debt, input.currency)}.`,
-        });
-      }
-    }
-  }
-
-  for (const goal of input.goals) {
-    if (goal.currentAmount >= goal.targetAmount) continue;
-    const remaining = Math.max(goal.targetAmount - goal.currentAmount, 0);
-    const contribution =
-      typeof goal.autoContribution === 'number' && goal.autoContribution > 0
-        ? ` El aporte del mes es ${formatMoney(goal.autoContribution, input.currency)}.`
-        : '';
-    entries.push({
-      identifier: `${PREFIX}goal-${goal.id}`,
-      day: 1,
-      title: goal.title,
-      body: `Este mes faltan ${formatMoney(remaining, input.currency)}.${contribution}`,
-    });
-  }
-
-  return entries;
-};
-
 /**
- * Serializa cancelación + reprogramación de recordatorios y omite llamadas a AlarmManager
- * cuando el plan efectivo no ha cambiado.
+ * Serializa cancelación + reprogramación de recordatorios con fechas exactas y
+ * omite llamadas a AlarmManager cuando el plan efectivo no ha cambiado.
  */
 export const refreshFinanceReminders = (input: ReminderRefreshInput): Promise<void> => {
   if (Platform.OS === 'web') return Promise.resolve();
-  const plan = buildReminderPlan(input);
-  const fingerprint = JSON.stringify({ enabled: input.enabled, plan });
+  const plan = buildScheduledReminderPlan(input);
+  const fingerprint = JSON.stringify({
+    enabled: input.enabled,
+    plan: plan.map((item) => ({
+      id: item.identifier,
+      at: item.fireAt.getTime(),
+      title: item.title,
+      body: item.body,
+    })),
+  });
   if (fingerprint === lastAppliedFingerprint) return Promise.resolve();
 
   const run = scheduleChain.then(async () => {
@@ -153,11 +130,112 @@ export const refreshFinanceReminders = (input: ReminderRefreshInput): Promise<vo
     if (!allowed) return;
     await ensureChannel();
     for (const entry of plan) {
-      await scheduleMonthly(entry);
+      await scheduleExactDate(entry);
     }
     lastAppliedFingerprint = fingerprint;
   });
 
   scheduleChain = run.catch(() => undefined);
   return run;
+};
+
+/**
+ * Dispara una notificación local (máximo 1 vez al mes por categoría/umbral)
+ * cuando un presupuesto cruza el 80 % o el 100 %.
+ */
+export const checkAndNotifyBudgetAlerts = async (input: {
+  enabled: boolean;
+  budgets: Budget[];
+  transactions: Transaction[];
+  currency: string;
+}): Promise<void> => {
+  if (Platform.OS === 'web' || !input.enabled || input.budgets.length === 0 || budgetCheckInFlight) {
+    return;
+  }
+  budgetCheckInFlight = true;
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    if (!perm.granted) return;
+
+    const now = new Date();
+    const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}:`;
+    const raw = await AsyncStorage.getItem(BUDGET_ALERTS_STORAGE_KEY).catch(() => null);
+    let storedKeys: string[] = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          storedKeys = parsed.filter(
+            (key): key is string => typeof key === 'string' && key.startsWith(currentMonthPrefix),
+          );
+        }
+      } catch {
+        storedKeys = [];
+      }
+    }
+
+    const notifiedSet = new Set(storedKeys);
+    const alerts = detectBudgetThresholdAlerts(
+      input.budgets,
+      input.transactions,
+      input.currency,
+      notifiedSet,
+      now,
+    );
+    if (alerts.length === 0) return;
+
+    ensureHandler();
+    await ensureChannel();
+    for (const alert of alerts) {
+      await Notifications.scheduleNotificationAsync({
+        identifier: `${REMINDER_PREFIX}budget-${alert.dedupKey}`,
+        content: {
+          title: alert.title,
+          body: alert.body,
+          sound: 'default',
+        },
+        trigger:
+          Platform.OS === 'android'
+            ? {
+                type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                seconds: 1,
+                channelId: CHANNEL_ID,
+              }
+            : null,
+      });
+      notifiedSet.add(alert.dedupKey);
+    }
+
+    await AsyncStorage.setItem(BUDGET_ALERTS_STORAGE_KEY, JSON.stringify([...notifiedSet])).catch(
+      () => undefined,
+    );
+  } finally {
+    budgetCheckInFlight = false;
+  }
+};
+
+/** Envía una notificación local de prueba para verificar permisos y canal Android al instante. */
+export const sendTestReminderNotification = async (): Promise<boolean> => {
+  if (Platform.OS === 'web') return false;
+  const allowed = await requestReminderPermission();
+  if (!allowed) return false;
+  ensureHandler();
+  await ensureChannel();
+  await Notifications.scheduleNotificationAsync({
+    identifier: `${REMINDER_PREFIX}test-${Date.now()}`,
+    content: {
+      title: 'Recordatorios activos',
+      body: 'Te avisaremos 2 días antes del pago de tarjetas, 1 día antes de gastos fijos y al cruzar tus presupuestos.',
+      sound: 'default',
+    },
+    trigger:
+      Platform.OS === 'android'
+        ? {
+            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+            seconds: 1,
+            channelId: CHANNEL_ID,
+          }
+        : null,
+  });
+  return true;
 };

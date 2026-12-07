@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { showAppAlert } from '../../core/ui/appAlert';
 import { useAppNavigation } from '../../app/navigation/types';
 import { convertToBase, getExchangeRates } from '../../backend/exchangeRates';
 import { fetchQuotes } from '../../backend/marketQuotes';
@@ -100,13 +101,13 @@ export function InvestmentLedger({ account }: { account: FinanceAccount }) {
       const { ok, failed } = await fetchQuotes(symbols);
       if (ok.length > 0) applyMarketQuotes(ok);
       if (failed.length > 0) {
-        Alert.alert(
+        showAppAlert(
           'Precios parciales',
           `No se pudo actualizar: ${failed.map((item) => item.symbol).join(', ')}. Si son de Trii, abre la acción y usa Invertí y %.`,
         );
       }
     } catch (error) {
-      Alert.alert(
+      showAppAlert(
         'No se pudieron actualizar',
         error instanceof Error ? error.message : 'Error al consultar el mercado',
       );

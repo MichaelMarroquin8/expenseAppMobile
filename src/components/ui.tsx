@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { forwardRef, useState } from 'react';
+import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   Modal,
   Pressable,
   StyleProp,
@@ -20,6 +22,16 @@ export function Screen({ children }: { children: React.ReactNode }) {
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: theme.background }]}>
       {children}
     </SafeAreaView>
+  );
+}
+
+/** Manija superior discreta para hojas emergentes (bottom sheets) estilo Mercury. */
+export function SheetHandle() {
+  const { theme } = useAppTheme();
+  return (
+    <View style={styles.sheetHandleWrap}>
+      <View style={[styles.sheetHandleBar, { backgroundColor: theme.border }]} />
+    </View>
   );
 }
 
@@ -62,7 +74,7 @@ export const Field = forwardRef<TextInput, TextInputProps>(function Field(
         setFocused(false);
         onBlur?.(event);
       }}
-      style={[style, focused ? { borderColor: theme.primary } : null]}
+      style={[style, focused ? { borderColor: theme.text } : null]}
     />
   );
 });
@@ -100,56 +112,91 @@ export function ConfirmModal({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const { theme } = useAppTheme();
-  const accent = tone === 'danger' ? theme.danger : theme.primary;
-  const [cancelFocused, setCancelFocused] = useState(false);
-  const [confirmFocused, setConfirmFocused] = useState(false);
+  const { theme, activeMode } = useAppTheme();
+  const isDanger = tone === 'danger';
+  const iconColor = isDanger ? theme.danger : theme.text;
+  const iconBg = isDanger ? `${theme.danger}1A` : theme.surface;
+  const confirmBg = isDanger ? theme.danger : theme.text;
+  const confirmTextColor = isDanger ? '#FFFFFF' : theme.background;
+  const backdropColor = activeMode === 'dark' ? 'rgba(0, 0, 0, 0.74)' : 'rgba(9, 9, 11, 0.48)';
+
+  const opacityAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.94)).current;
+
+  useEffect(() => {
+    if (!open) return;
+    opacityAnim.setValue(0);
+    scaleAnim.setValue(0.94);
+    Animated.parallel([
+      Animated.timing(opacityAnim, {
+        toValue: 1,
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        damping: 20,
+        stiffness: 280,
+        mass: 0.7,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [open, opacityAnim, scaleAnim]);
 
   return (
-    <Modal visible={open} transparent animationType="fade" onRequestClose={onCancel}>
-      <Pressable style={styles.confirmBackdrop} onPress={onCancel}>
-        <Pressable
-          style={[styles.confirmCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
-          onPress={() => undefined}
-        >
-          <View style={[styles.confirmIcon, { backgroundColor: `${accent}1A` }]}>
-            <Ionicons name={icon} size={20} color={accent} />
-          </View>
-          <Text style={[styles.confirmTitle, { color: theme.text }]}>{title}</Text>
-          <Text style={[styles.confirmMessage, { color: theme.textMuted }]}>{message}</Text>
-          <View style={styles.confirmActions}>
+    <Modal
+      visible={open}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={onCancel}
+    >
+      <Animated.View style={[styles.confirmBackdrop, { backgroundColor: backdropColor, opacity: opacityAnim }]}>
+        <Pressable style={styles.confirmHit} onPress={onCancel}>
+          <Animated.View style={[styles.confirmWrap, { transform: [{ scale: scaleAnim }] }]}>
             <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={cancelLabel}
-              onPress={onCancel}
-              onFocus={() => setCancelFocused(true)}
-              onBlur={() => setCancelFocused(false)}
-              style={({ pressed }) => [
-                styles.confirmButton,
-                styles.confirmCancel,
-                { borderColor: cancelFocused ? theme.primary : theme.border },
-                pressed && styles.pressed,
-              ]}
+              style={[styles.confirmCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+              onPress={() => undefined}
             >
-              <Text style={[styles.confirmButtonText, { color: theme.text }]}>{cancelLabel}</Text>
+              <View style={[styles.confirmIcon, { backgroundColor: iconBg }]}>
+                <Ionicons name={icon} size={22} color={iconColor} />
+              </View>
+              <Text style={[styles.confirmTitle, { color: theme.text }]}>{title}</Text>
+              <Text style={[styles.confirmMessage, { color: theme.textMuted }]}>{message}</Text>
+              <View style={styles.confirmActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={cancelLabel}
+                  onPress={onCancel}
+                  style={({ pressed }) => [
+                    styles.confirmButton,
+                    styles.confirmCancel,
+                    { borderColor: theme.border, backgroundColor: theme.surface },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.confirmButtonText, { color: theme.text }]}>{cancelLabel}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={confirmLabel}
+                  onPress={onConfirm}
+                  style={({ pressed }) => [
+                    styles.confirmButton,
+                    { backgroundColor: confirmBg, borderWidth: 1, borderColor: confirmBg },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.confirmButtonText, { color: confirmTextColor }]}>
+                    {confirmLabel}
+                  </Text>
+                </Pressable>
+              </View>
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={confirmLabel}
-              onPress={onConfirm}
-              onFocus={() => setConfirmFocused(true)}
-              onBlur={() => setConfirmFocused(false)}
-              style={({ pressed }) => [
-                styles.confirmButton,
-                { backgroundColor: accent, borderWidth: 1, borderColor: confirmFocused ? theme.text : accent },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.confirmButtonText, styles.confirmConfirmText]}>{confirmLabel}</Text>
-            </Pressable>
-          </View>
+          </Animated.View>
         </Pressable>
-      </Pressable>
+      </Animated.View>
     </Modal>
   );
 }
@@ -157,6 +204,16 @@ export function ConfirmModal({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  sheetHandleWrap: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  sheetHandleBar: {
+    width: 38,
+    height: 4,
+    borderRadius: 999,
   },
   card: {
     borderRadius: 16,
@@ -180,19 +237,31 @@ const styles = StyleSheet.create({
   },
   confirmBackdrop: {
     flex: 1,
+  },
+  confirmHit: {
+    flex: 1,
     justifyContent: 'center',
+    alignItems: 'center',
     padding: 24,
-    backgroundColor: 'rgba(9, 9, 11, 0.76)',
+  },
+  confirmWrap: {
+    width: '100%',
+    maxWidth: 360,
   },
   confirmCard: {
     borderWidth: 1,
-    borderRadius: 18,
-    padding: 20,
+    borderRadius: 22,
+    padding: 22,
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 16,
   },
   confirmIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 44,
+    height: 44,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -200,37 +269,34 @@ const styles = StyleSheet.create({
   confirmTitle: {
     fontSize: 18,
     fontWeight: '700',
-    letterSpacing: -0.3,
+    letterSpacing: -0.35,
   },
   confirmMessage: {
-    marginTop: 6,
+    marginTop: 7,
     fontSize: 14,
     lineHeight: 20,
   },
   confirmActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 20,
+    marginTop: 22,
   },
   confirmButton: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    paddingVertical: 12,
+    borderRadius: 13,
+    paddingVertical: 13,
   },
   confirmCancel: {
     borderWidth: 1,
   },
   confirmButtonText: {
-    fontWeight: '600',
+    fontWeight: '700',
     fontSize: 14,
   },
-  confirmConfirmText: {
-    color: '#FFFFFF',
-  },
   pressed: {
-    opacity: 0.78,
+    opacity: 0.8,
     transform: [{ scale: 0.98 }],
   },
 });
