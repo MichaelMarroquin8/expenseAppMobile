@@ -164,6 +164,8 @@ export interface Budget {
   category: string;
   limit: number;
   monthKey: string;
+  /** Última edición. Si falta, el presupuesto es anterior a la fusión entre dispositivos. */
+  updatedAt?: string;
 }
 
 export interface SavingsGoal {

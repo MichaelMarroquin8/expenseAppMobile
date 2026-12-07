@@ -262,7 +262,10 @@ const sanitizeBudgetEntry = (raw: unknown): Budget | null => {
   const monthKey = safeStr(raw.monthKey, 10);
   if (!id || !category || !monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return null;
   if (!isFiniteNumber(raw.limit) || raw.limit <= 0) return null;
-  return { id, category, limit: raw.limit, monthKey };
+  const budget: Budget = { id, category, limit: raw.limit, monthKey };
+  const updatedAt = safeStr(raw.updatedAt, 40);
+  if (updatedAt) budget.updatedAt = updatedAt;
+  return budget;
 };
 
 const sanitizeGoalEntry = (raw: unknown): SavingsGoal | null => {

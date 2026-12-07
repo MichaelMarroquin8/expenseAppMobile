@@ -36,6 +36,7 @@ import { sanitizeReceivableDebt } from '../../domain/receivables';
 import { capDetections, reconcileDetections } from '../../domain/smsParser';
 import {
   filterOutDeletedEntities,
+  mergeBudgets,
   mergeSmsDetections,
   reconcileSharedLedger,
   sanitizeTombstone,
@@ -316,7 +317,7 @@ const buildMergedState = (
     holdings: portfolio.holdings,
     receivables,
     budgets: filterOutDeletedEntities(
-      mergeById(cloud?.budgets, current.budgets),
+      mergeBudgets(cloud?.budgets, current.budgets),
       'budget',
       ledger.transactionTombstones,
     ),

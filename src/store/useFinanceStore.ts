@@ -935,7 +935,10 @@ export const useFinanceStore = create<FinanceState>()(
         }),
       setBudget: (budget) =>
         set((state) => ({
-          budgets: [...state.budgets.filter((item) => item.id !== budget.id), budget],
+          budgets: [
+            ...state.budgets.filter((item) => item.id !== budget.id),
+            { ...budget, updatedAt: new Date().toISOString() },
+          ],
           transactionTombstones: removeTombstone(
             state.transactionTombstones,
             entityTombstoneId('budget', budget.id),

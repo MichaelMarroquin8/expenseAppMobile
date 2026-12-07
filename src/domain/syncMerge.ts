@@ -1,5 +1,5 @@
 import { clampAccountBalance, isInvestmentKind, isReceivableKind, isLiabilityKind } from './accounts';
-import { FinanceAccount, MerchantRule, SmsDetection, Transaction, TransactionTombstone } from './models';
+import { Budget, FinanceAccount, MerchantRule, SmsDetection, Transaction, TransactionTombstone } from './models';
 import { mergeMerchantRules } from './merchantRules';
 
 const TOMBSTONE_LIMIT = 400;
@@ -35,13 +35,35 @@ const freshTombstones = (tombstones: TransactionTombstone[], now = Date.now()): 
     .slice(0, TOMBSTONE_LIMIT);
 };
 
-const pickNewer = (local?: Transaction, remote?: Transaction): Transaction | undefined => {
+const pickNewer = <T extends { updatedAt?: string }>(local?: T, remote?: T): T | undefined => {
   if (!local) return remote;
   if (!remote) return local;
   const localTime = timeOf(local.updatedAt);
   const remoteTime = timeOf(remote.updatedAt);
-  if (localTime === remoteTime) return remoteTime === 0 ? remote : localTime >= remoteTime ? local : remote;
+  if (localTime === remoteTime) return remoteTime === 0 ? remote : local;
   return localTime > remoteTime ? local : remote;
+};
+
+/**
+ * Une presupuestos del mismo id entre el teléfono y la nube.
+ * El id es estable por mes y categoría, así que una edición local debe ganar si su `updatedAt` es más nuevo.
+ * Sin marca de tiempo en ninguno de los dos, se conserva la nube.
+ */
+export const mergeBudgets = (cloudList: Budget[] | undefined, localList: Budget[]): Budget[] => {
+  const cloudById = new Map<string, Budget>();
+  const localById = new Map<string, Budget>();
+  for (const item of Array.isArray(cloudList) ? cloudList : []) {
+    if (item && typeof item.id === 'string') cloudById.set(item.id, item);
+  }
+  for (const item of localList) {
+    if (item && typeof item.id === 'string') localById.set(item.id, item);
+  }
+  const merged: Budget[] = [];
+  for (const id of new Set([...cloudById.keys(), ...localById.keys()])) {
+    const chosen = pickNewer(localById.get(id), cloudById.get(id));
+    if (chosen) merged.push(chosen);
+  }
+  return merged;
 };
 
 /**
