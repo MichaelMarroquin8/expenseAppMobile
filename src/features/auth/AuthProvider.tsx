@@ -38,6 +38,7 @@ import {
   filterOutDeletedEntities,
   mergeBalancesHidden,
   mergeBudgets,
+  mergeReceivables,
   mergeSmsDetections,
   reconcileSharedLedger,
   sanitizeTombstone,
@@ -283,7 +284,7 @@ const buildMergedState = (
     ),
   );
   const receivables = filterOutDeletedEntities(
-    mergeById(
+    mergeReceivables(
       Array.isArray(cloud?.receivables)
         ? cloud.receivables
             .map((item) => sanitizeReceivableDebt(item))

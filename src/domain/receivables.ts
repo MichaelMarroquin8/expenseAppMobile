@@ -89,6 +89,9 @@ export const normalizeReceivableDebt = (debt: ReceivableDebt): ReceivableDebt | 
   if (typeof debt.sourceTransactionId === 'string' && debt.sourceTransactionId.trim()) {
     normalized.sourceTransactionId = debt.sourceTransactionId.trim().slice(0, 120);
   }
+  if (typeof debt.updatedAt === 'string' && Number.isFinite(Date.parse(debt.updatedAt))) {
+    normalized.updatedAt = debt.updatedAt;
+  }
   return normalized;
 };
 
@@ -108,6 +111,7 @@ export const sanitizeReceivableDebt = (raw: unknown): ReceivableDebt | null => {
     sourceTransactionId:
       typeof item.sourceTransactionId === 'string' ? item.sourceTransactionId : undefined,
     payments: Array.isArray(item.payments) ? item.payments : [],
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
   });
 };
 

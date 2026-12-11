@@ -157,6 +157,8 @@ export interface ReceivableDebt {
   /** ID del gasto compartido que originó esta deuda (cuando se dividió desde un movimiento). */
   sourceTransactionId?: string;
   payments: ReceivablePayment[];
+  /** Última edición del monto o de los abonos. Si falta, la deuda es anterior a la fusión entre dispositivos. */
+  updatedAt?: string;
 }
 
 export interface Budget {

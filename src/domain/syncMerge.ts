@@ -1,5 +1,13 @@
 import { clampAccountBalance, isInvestmentKind, isReceivableKind, isLiabilityKind } from './accounts';
-import { Budget, FinanceAccount, MerchantRule, SmsDetection, Transaction, TransactionTombstone } from './models';
+import {
+  Budget,
+  FinanceAccount,
+  MerchantRule,
+  ReceivableDebt,
+  SmsDetection,
+  Transaction,
+  TransactionTombstone,
+} from './models';
 import { mergeMerchantRules } from './merchantRules';
 
 const TOMBSTONE_LIMIT = 400;
@@ -61,6 +69,36 @@ const pickNewer = <T extends { updatedAt?: string }>(local?: T, remote?: T): T |
   const remoteTime = timeOf(remote.updatedAt);
   if (localTime === remoteTime) return remoteTime === 0 ? remote : local;
   return localTime > remoteTime ? local : remote;
+};
+
+/**
+ * Une préstamos del mismo id. Gana la copia con `updatedAt` más nuevo, incluidos sus abonos.
+ * Si ninguna tiene marca, se queda la del teléfono: la nube guardaba el monto y los abonos viejos.
+ */
+export const mergeReceivables = (
+  cloudList: ReceivableDebt[] | undefined,
+  localList: ReceivableDebt[],
+): ReceivableDebt[] => {
+  const cloudById = new Map<string, ReceivableDebt>();
+  const localById = new Map<string, ReceivableDebt>();
+  for (const item of Array.isArray(cloudList) ? cloudList : []) {
+    if (item && typeof item.id === 'string') cloudById.set(item.id, item);
+  }
+  for (const item of localList) {
+    if (item && typeof item.id === 'string') localById.set(item.id, item);
+  }
+  const merged: ReceivableDebt[] = [];
+  for (const id of new Set([...localById.keys(), ...cloudById.keys()])) {
+    const local = localById.get(id);
+    const cloud = cloudById.get(id);
+    if (!local || !cloud) {
+      const only = local ?? cloud;
+      if (only) merged.push(only);
+      continue;
+    }
+    merged.push(timeOf(cloud.updatedAt) > timeOf(local.updatedAt) ? cloud : local);
+  }
+  return merged;
 };
 
 /**

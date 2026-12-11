@@ -412,9 +412,12 @@ const syncReceivableAccounts = (
 ): FinanceAccount[] =>
   accounts.map((account) => {
     if (account.id !== accountId || !isReceivableKind(account.kind)) return account;
+    const balance = reconcileReceivableBalance(account.balance, previous, next);
+    if (balance === account.balance) return account;
     return {
       ...account,
-      balance: reconcileReceivableBalance(account.balance, previous, next),
+      balance,
+      updatedAt: new Date().toISOString(),
     };
   });
 
@@ -717,19 +720,20 @@ export const useFinanceStore = create<FinanceState>()(
         set((state) => {
           const normalized = normalizeReceivableDebt(debt);
           if (!normalized) return state;
-          const account = state.accounts.find((item) => item.id === normalized.accountId);
+          const stamped: ReceivableDebt = { ...normalized, updatedAt: new Date().toISOString() };
+          const account = state.accounts.find((item) => item.id === stamped.accountId);
           if (!account || !isReceivableKind(account.kind)) return state;
-          const previous = debtsForAccount(state.receivables, normalized.accountId);
-          const next = [...previous.filter((item) => item.id !== normalized.id), normalized];
+          const previous = debtsForAccount(state.receivables, stamped.accountId);
+          const next = [...previous.filter((item) => item.id !== stamped.id), stamped];
           return {
             receivables: [
-              ...state.receivables.filter((item) => item.accountId !== normalized.accountId),
+              ...state.receivables.filter((item) => item.accountId !== stamped.accountId),
               ...next,
             ],
-            accounts: syncReceivableAccounts(state.accounts, normalized.accountId, previous, next),
+            accounts: syncReceivableAccounts(state.accounts, stamped.accountId, previous, next),
             transactionTombstones: removeTombstone(
               state.transactionTombstones,
-              entityTombstoneId('debt', normalized.id),
+              entityTombstoneId('debt', stamped.id),
             ),
           };
         }),
@@ -769,6 +773,7 @@ export const useFinanceStore = create<FinanceState>()(
             note: payload.note?.trim() || undefined,
             sourceTransactionId: payload.transactionId,
             payments: [],
+            updatedAt: nowIso,
           });
           if (!debt) return state;
 
@@ -817,7 +822,11 @@ export const useFinanceStore = create<FinanceState>()(
             occurredAt: payment.occurredAt,
           };
           if (payment.note?.trim()) stored.note = payment.note.trim();
-          const updated: ReceivableDebt = { ...debt, payments: [...debt.payments, stored] };
+          const updated: ReceivableDebt = {
+            ...debt,
+            payments: [...debt.payments, stored],
+            updatedAt: new Date().toISOString(),
+          };
           const previous = debtsForAccount(state.receivables, debt.accountId);
           const next = previous.map((item) => (item.id === debt.id ? updated : item));
           return {
@@ -835,6 +844,7 @@ export const useFinanceStore = create<FinanceState>()(
           const updated: ReceivableDebt = {
             ...debt,
             payments: debt.payments.filter((item) => item.id !== paymentId),
+            updatedAt: new Date().toISOString(),
           };
           const previous = debtsForAccount(state.receivables, debt.accountId);
           const next = previous.map((item) => (item.id === debt.id ? updated : item));
@@ -853,6 +863,7 @@ export const useFinanceStore = create<FinanceState>()(
             return {
               ...account,
               balance: sumOutstanding(debtsForAccount(state.receivables, accountId)),
+              updatedAt: new Date().toISOString(),
             };
           }),
         })),
